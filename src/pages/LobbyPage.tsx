@@ -5,28 +5,29 @@ import {
   Coins,
   Copy,
   Crown,
+  Eye,
   Gift,
   Hand,
   LogIn,
   MessageCircle,
   Music,
   Play,
+  Send,
   Share2,
   Shirt,
+  Sliders,
   Sparkles,
   UserPlus,
   UserX,
-  Volume2,
-  VolumeX,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import {
   CHEF_CHARACTERS,
   CHEF_MAP,
-  LOBBY_CHAT_COOLDOWN_MS,
   LOBBY_CHAT_PRESETS,
   MAX_PLAYERS_PER_ROOM,
+  SPECIAL_GAME_MODES,
 } from '../../shared/catalog.ts';
 import type {
   ChefEmoteId,
@@ -36,10 +37,12 @@ import type {
 } from '../../shared/types.ts';
 import { ChefAvatar, type ChefLobbyAnimState } from '../components/ChefAvatar.tsx';
 import { ChefEmoteBar } from '../components/ChefEmoteBar.tsx';
+import { SoundControl } from '../components/SoundControl.tsx';
+import { LanguageSelector } from '../i18n/index.tsx';
 import { soundEngine } from '../utils/soundEngine.ts';
 
 interface LobbyPageProps {
-  initialMode: 'create' | 'join';
+  initialMode: 'create' | 'join' | 'spectate';
   initialRoomCode?: string;
   connected: boolean;
   roomState: PublicRoomState | null;
@@ -52,18 +55,20 @@ interface LobbyPageProps {
   onSendEmote: (emoteId: ChefEmoteId) => void;
   onSendLobbyChat: (presetId: string) => void;
   onOpenWardrobe: (preferredChef?: ChefId) => void;
+  onOpenCustomGame: (mode: 'create_room' | 'update_room') => void;
   errorMsg: string | null;
   onClearError: () => void;
   onBackHome: () => void;
   onCreateRoom: (playerName: string, chefId: ChefId) => void;
   onJoinRoom: (roomCode: string, playerName: string, chefId: ChefId) => void;
+  onJoinSpectator: (roomCode: string, spectatorName: string) => void;
+  onToggleAllowSpectators: (allow: boolean) => void;
+  onSendRoomInvite: (targetProfileId: string) => void;
   onUpdateProfile: (updates: { playerName?: string; chefId?: ChefId }) => void;
   onToggleReady: () => void;
   onKickPlayer: (targetId: string) => void;
   onStartMatch: () => void;
   onLeaveRoom: () => void;
-  muted: boolean;
-  onToggleMute: () => void;
 }
 
 async function copyTextReliable(text: string): Promise<boolean> {
@@ -160,26 +165,28 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
   onSendEmote,
   onSendLobbyChat,
   onOpenWardrobe,
+  onOpenCustomGame,
   errorMsg,
   onClearError,
   onBackHome,
   onCreateRoom,
   onJoinRoom,
+  onJoinSpectator,
+  onToggleAllowSpectators,
+  onSendRoomInvite,
   onUpdateProfile,
   onToggleReady,
   onKickPlayer,
   onStartMatch,
   onLeaveRoom,
-  muted,
-  onToggleMute,
 }) => {
-  const [tab, setTab] = useState<'create' | 'join'>(
-    initialRoomCode ? 'join' : initialMode
+  const [tab, setTab] = useState<'create' | 'join' | 'spectate'>(
+    initialRoomCode ? initialMode : initialMode
   );
-  const [nickname, setNickname] = useState('Chef Pepper');
+  const [nickname, setNickname] = useState(() => profile?.displayName || 'Chef Pepper');
   const [joinCode, setJoinCode] = useState(initialRoomCode.toUpperCase());
-  const [selectedChef, setSelectedChef] = useState<ChefId>('mochi');
-  const [copiedState, setCopiedState] = useState<'code' | 'link' | 'message' | null>(null);
+  const [selectedChef, setSelectedChef] = useState<ChefId>(() => profile?.avatarChefId ?? 'mochi');
+  const [copiedState, setCopiedState] = useState<'code' | 'link' | 'message' | 'spectate' | null>(null);
   const [showSwitchRoom, setShowSwitchRoom] = useState(false);
   const [switchRoomCode, setSwitchRoomCode] = useState('');
   const [chatCooldownNow, setChatCooldownNow] = useState(() => Date.now());
@@ -196,10 +203,12 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
 
   useEffect(() => {
     if (initialRoomCode) {
-      setTab('join');
+      setTab(initialMode === 'spectate' ? 'spectate' : 'join');
       setJoinCode(initialRoomCode.toUpperCase());
+    } else {
+      setTab(initialMode);
     }
-  }, [initialRoomCode]);
+  }, [initialRoomCode, initialMode]);
 
   useEffect(() => {
     if (lobbyChatCooldownUntil <= Date.now()) return;
@@ -230,11 +239,14 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
   const inviteUrl = roomState
     ? `${window.location.origin}/?room=${roomState.roomCode}`
     : '';
+  const spectatorUrl = roomState
+    ? `${window.location.origin}/?spectate=${roomState.roomCode}`
+    : '';
   const inviteMessage = roomState
     ? `Come cook with me in Kitchen Panic! Join Room ${roomState.roomCode}: ${inviteUrl}`
     : '';
 
-  const markCopied = (kind: 'code' | 'link' | 'message') => {
+  const markCopied = (kind: 'code' | 'link' | 'message' | 'spectate') => {
     setCopiedState(kind);
     soundEngine.playPop();
     setTimeout(() => {
@@ -246,6 +258,13 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
     if (!roomState) return;
     if (await copyTextReliable(roomState.roomCode)) {
       markCopied('code');
+    }
+  };
+
+  const handleCopySpectateLink = async () => {
+    if (!spectatorUrl) return;
+    if (await copyTextReliable(spectatorUrl)) {
+      markCopied('spectate');
     }
   };
 
@@ -284,7 +303,12 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!joinCode.trim()) return;
-    onJoinRoom(joinCode.trim().toUpperCase(), nickname.trim() || 'Chef', selectedChef);
+    const code = joinCode.trim().toUpperCase();
+    if (tab === 'spectate') {
+      onJoinSpectator(code, nickname.trim() || 'Spectator');
+      return;
+    }
+    onJoinRoom(code, nickname.trim() || 'Chef', selectedChef);
   };
 
   const handleQuickSwitchJoin = (e: React.FormEvent) => {
@@ -309,11 +333,15 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
   const countdownActive = Boolean(roomState?.lobbyCountdownActive && everyoneConnectedAndReady);
   const displayCountdownNum = Math.max(1, secondsLeft || 1);
 
+  const modeMeta = roomState
+    ? SPECIAL_GAME_MODES.find((m) => m.id === roomState.gameConfig.mode)
+    : null;
+
   return (
-    <div className="min-h-screen bg-kitchen-paper text-[#3B2322] flex flex-col">
+    <div className="min-h-screen bg-kitchen-paper text-[#3B2322] flex flex-col pt-safe pb-safe">
       {/* Top Bar */}
       <header className="bg-[#FFF8EE]/95 border-b-2 border-[#3B2322]/15">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-3 flex items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"
             onClick={() => {
@@ -323,18 +351,18 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                 onBackHome();
               }
             }}
-            className="px-3.5 py-2 min-h-[44px] rounded-xl bg-white hover:bg-[#FFE5D4] text-sm font-bold text-[#3B2322] game-btn flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            className="px-3 py-2 min-h-[44px] rounded-xl bg-white hover:bg-[#FFE5D4] text-xs sm:text-sm font-bold text-[#3B2322] game-btn flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            {roomState ? 'Leave Kitchen' : 'Back Home'}
+            <span className="hidden sm:inline">{roomState ? 'Leave Kitchen' : 'Back Home'}</span>
           </button>
 
-          <span className="font-display text-xl sm:text-2xl font-extrabold text-[#3B2322] whitespace-nowrap shrink-0">
+          <span className="font-display text-lg sm:text-2xl font-extrabold text-[#3B2322] whitespace-nowrap shrink-0">
             Kitchen Panic
           </span>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <span className="text-xs font-extrabold text-[#765855] hidden sm:inline-flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <span className="text-xs font-extrabold text-[#765855] hidden md:inline-flex items-center gap-1.5">
               {connected ? (
                 <>
                   <Wifi className="w-3.5 h-3.5 text-[#159A73]" />
@@ -347,13 +375,14 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                 </>
               )}
             </span>
+            <LanguageSelector compact />
             <button
               type="button"
               onClick={() => onOpenWardrobe(me?.chefId ?? selectedChef)}
-              className="px-3.5 py-2 min-h-[44px] rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-xs game-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3 py-2 min-h-[40px] rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-xs game-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Shirt className="w-3.5 h-3.5 text-[#D97706]" />
-              <span>Wardrobe</span>
+              <span className="hidden sm:inline">Wardrobe</span>
               {profile && (
                 <span className="font-mono-tabular text-[#92400E]">· {profile.coins}</span>
               )}
@@ -361,14 +390,7 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                 <Gift className="w-3.5 h-3.5 text-[#FF4D7D]" aria-label="Daily reward available" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-              className="w-11 h-11 rounded-xl bg-white hover:bg-[#FFE5D4] text-[#3B2322] game-btn flex items-center justify-center cursor-pointer"
-            >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </button>
+            <SoundControl compact />
           </div>
         </div>
       </header>
@@ -402,20 +424,20 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
               </p>
             </div>
 
-            <div className="flex gap-3 mb-7 max-w-md mx-auto">
+            <div className="grid grid-cols-3 gap-2 sm:gap-3 mb-7 max-w-xl mx-auto">
               <button
                 type="button"
                 onClick={() => {
                   onClearError();
                   setTab('create');
                 }}
-                className={`flex-1 py-3 min-h-[48px] rounded-2xl font-display font-extrabold text-sm game-btn cursor-pointer whitespace-nowrap ${
+                className={`py-3 min-h-[48px] rounded-2xl font-display font-extrabold text-xs sm:text-sm game-btn cursor-pointer whitespace-nowrap px-2 ${
                   tab === 'create'
                     ? 'bg-[#FFF3B0] text-[#3B2322]'
                     : 'bg-white text-[#765855] hover:bg-[#FFF8EE]'
                 }`}
               >
-                Create Party Room
+                Create Room
               </button>
               <button
                 type="button"
@@ -423,13 +445,28 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                   onClearError();
                   setTab('join');
                 }}
-                className={`flex-1 py-3 min-h-[48px] rounded-2xl font-display font-extrabold text-sm game-btn cursor-pointer whitespace-nowrap ${
+                className={`py-3 min-h-[48px] rounded-2xl font-display font-extrabold text-xs sm:text-sm game-btn cursor-pointer whitespace-nowrap px-2 ${
                   tab === 'join'
                     ? 'bg-[#CFF5E7] text-[#3B2322]'
                     : 'bg-white text-[#765855] hover:bg-[#FFF8EE]'
                 }`}
               >
-                Join with Room Code
+                Join as Chef
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClearError();
+                  setTab('spectate');
+                }}
+                className={`py-3 min-h-[48px] rounded-2xl font-display font-extrabold text-xs sm:text-sm game-btn cursor-pointer whitespace-nowrap px-2 flex items-center justify-center gap-1 ${
+                  tab === 'spectate'
+                    ? 'bg-[#E0F2FE] text-[#0369A1]'
+                    : 'bg-white text-[#765855] hover:bg-[#FFF8EE]'
+                }`}
+              >
+                <Eye className="w-4 h-4 shrink-0" />
+                <span>Spectate</span>
               </button>
             </div>
 
@@ -443,7 +480,7 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                     htmlFor="chef-nickname"
                     className="block text-sm font-extrabold text-[#3B2322] mb-2"
                   >
-                    Your Chef Name
+                    {tab === 'spectate' ? 'Spectator Display Name' : 'Your Chef Name'}
                   </label>
                   <input
                     id="chef-nickname"
@@ -457,7 +494,7 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                   />
                 </div>
 
-                {tab === 'join' ? (
+                {tab === 'join' || tab === 'spectate' ? (
                   <div>
                     <label
                       htmlFor="room-code-input"
@@ -479,66 +516,84 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                     />
                   </div>
                 ) : (
-                  <div className="rounded-2xl bg-[#FFF3B0] border-2 border-[#3B2322] p-4 flex flex-col justify-center">
-                    <p className="text-xs font-extrabold text-[#9A5B00] mb-0.5">Party Kitchen</p>
-                    <p className="text-sm font-bold text-[#3B2322]">
-                      3 Chefs · 5 Rounds · 30s per Dish
-                    </p>
+                  <div className="rounded-2xl bg-[#FFF3B0] border-2 border-[#3B2322] p-4 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-extrabold text-[#9A5B00] mb-0.5">
+                        Game Mode &amp; Rules
+                      </p>
+                      <p className="text-sm font-bold text-[#3B2322]">
+                        3 Chefs · 5 Rounds · 30s Default
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenCustomGame('create_room')}
+                      className="px-3 py-2 rounded-xl bg-white hover:bg-[#EAE0FF] border-2 border-[#3B2322] text-xs font-extrabold flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Sliders className="w-3.5 h-3.5 text-[#7C4DFF]" />
+                      Custom
+                    </button>
                   </div>
                 )}
               </div>
 
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <p className="text-sm font-extrabold text-[#3B2322]">Choose Your Chef</p>
-                  <button
-                    type="button"
-                    onClick={() => onOpenWardrobe(selectedChef)}
-                    className="px-3 py-1.5 rounded-xl bg-[#EAE0FF] hover:bg-[#DDD0FF] border border-[#3B2322]/40 text-xs font-extrabold text-[#4C1D95] flex items-center gap-1 cursor-pointer"
-                  >
-                    <Coins className="w-3.5 h-3.5 text-[#D97706]" />
-                    Edit Outfit in Wardrobe
-                  </button>
+              {tab !== 'spectate' && (
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <p className="text-sm font-extrabold text-[#3B2322]">Choose Your Chef</p>
+                    <button
+                      type="button"
+                      onClick={() => onOpenWardrobe(selectedChef)}
+                      className="px-3 py-1.5 rounded-xl bg-[#EAE0FF] hover:bg-[#DDD0FF] border border-[#3B2322]/40 text-xs font-extrabold text-[#4C1D95] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Coins className="w-3.5 h-3.5 text-[#D97706]" />
+                      Edit Outfit in Wardrobe
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                    {CHEF_CHARACTERS.map((chef) => {
+                      const active = selectedChef === chef.id;
+                      return (
+                        <button
+                          key={chef.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playPop();
+                            setSelectedChef(chef.id);
+                          }}
+                          className={`rounded-2xl p-3 border-2 flex flex-col items-center text-center transition-all cursor-pointer ${
+                            active
+                              ? 'border-[#3B2322] shadow-[0_3px_0_#3B2322] -translate-y-0.5'
+                              : 'bg-white border-[#E5CFC2] hover:border-[#3B2322]'
+                          }`}
+                          style={active ? { backgroundColor: `${chef.themeBg}88` } : undefined}
+                        >
+                          <ChefAvatar
+                            chefId={chef.id}
+                            size="md"
+                            className="mb-2 mt-2"
+                            cosmetics={active ? profile?.equippedCosmetics : undefined}
+                          />
+                          <span className="font-display font-extrabold text-xs text-[#3B2322]">
+                            {chef.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  {CHEF_CHARACTERS.map((chef) => {
-                    const active = selectedChef === chef.id;
-                    return (
-                      <button
-                        key={chef.id}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playPop();
-                          setSelectedChef(chef.id);
-                        }}
-                        className={`rounded-2xl p-3 border-2 flex flex-col items-center text-center transition-all cursor-pointer ${
-                          active
-                            ? 'border-[#3B2322] shadow-[0_3px_0_#3B2322] -translate-y-0.5'
-                            : 'bg-white border-[#E5CFC2] hover:border-[#3B2322]'
-                        }`}
-                        style={active ? { backgroundColor: `${chef.themeBg}88` } : undefined}
-                      >
-                        <ChefAvatar
-                          chefId={chef.id}
-                          size="md"
-                          className="mb-2 mt-2"
-                          cosmetics={active ? profile?.equippedCosmetics : undefined}
-                        />
-                        <span className="font-display font-extrabold text-xs text-[#3B2322]">
-                          {chef.name}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              )}
 
               <button
                 type="submit"
                 disabled={!connected}
-                className="w-full py-4 rounded-2xl bg-[#FF4D7D] hover:bg-[#FF3369] disabled:opacity-50 text-white font-display font-extrabold text-base game-btn cursor-pointer"
+                className="w-full min-h-[52px] py-4 rounded-2xl bg-[#FF4D7D] hover:bg-[#FF3369] disabled:opacity-50 text-white font-display font-extrabold text-base game-btn cursor-pointer"
               >
-                {tab === 'create' ? 'Create 3-Player Party Kitchen' : 'Join Kitchen Room'}
+                {tab === 'create'
+                  ? 'Create 3-Player Party Kitchen'
+                  : tab === 'spectate'
+                    ? 'Watch Live Match as Spectator'
+                    : 'Join Kitchen Room'}
               </button>
             </form>
           </div>
@@ -601,6 +656,33 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                     <span className="px-2.5 py-0.5 rounded-lg bg-[#CFF5E7] border border-[#3B2322]/30 text-[11px] font-extrabold text-[#0E6B4F]">
                       {readyPlayersCount}/3 Ready
                     </span>
+                    <span
+                      className="px-2.5 py-0.5 rounded-lg border border-[#3B2322]/30 text-[11px] font-extrabold"
+                      style={{
+                        backgroundColor: modeMeta?.bgHex ?? '#FFF3B0',
+                        color: modeMeta?.accentHex ?? '#3B2322',
+                      }}
+                    >
+                      {modeMeta?.badgeEmoji} {modeMeta?.name ?? roomState.gameConfig.mode} ·{' '}
+                      {roomState.gameConfig.rounds}R · {roomState.gameConfig.cookingSeconds}s ·{' '}
+                      {roomState.gameConfig.isRanked ? 'Ranked' : 'Unranked'}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-lg bg-[#E0F2FE] border border-[#3B2322]/25 text-[11px] font-extrabold text-[#0369A1] inline-flex items-center gap-1">
+                      <Eye className="w-3 h-3" />
+                      {roomState.allowSpectators
+                        ? `${roomState.spectatorCount} Watching`
+                        : 'Spectators Off'}
+                    </span>
+                    {me?.isHost && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenCustomGame('update_room')}
+                        className="px-2.5 py-0.5 rounded-lg bg-[#EAE0FF] hover:bg-[#DDD0FF] border border-[#3B2322] text-[11px] font-extrabold text-[#5B21B6] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Sliders className="w-3 h-3" />
+                        Edit Rules
+                      </button>
+                    )}
                     {playersCount < 3 && (
                       <span className="text-xs font-bold text-[#D97706]">
                         Waiting for {3 - playersCount} invited{' '}
@@ -999,14 +1081,66 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Shareable Invitation Message Preview */}
-                  <div className="rounded-2xl bg-[#FFFDF9] border border-[#3B2322]/25 p-3">
-                    <p className="text-[11px] font-extrabold text-[#765855] mb-1">
+                  {/* Shareable Invitation Message + Spectator Link + Friend Quick Invites */}
+                  <div className="rounded-2xl bg-[#FFFDF9] border border-[#3B2322]/25 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-extrabold text-[#765855]">
+                        Spectator Mode ({roomState.spectatorCount} live)
+                      </p>
+                      <div className="flex items-center gap-2">
+                        {me?.isHost && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleAllowSpectators(!roomState.allowSpectators)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold cursor-pointer ${
+                              roomState.allowSpectators
+                                ? 'bg-[#CFF5E7] border-[#159A73] text-[#0E6B4F]'
+                                : 'bg-[#FFE3E6] border-[#E11D48] text-[#9F1239]'
+                            }`}
+                          >
+                            {roomState.allowSpectators ? 'Spectators Allowed' : 'Spectators Off'}
+                          </button>
+                        )}
+                        {roomState.allowSpectators && (
+                          <button
+                            type="button"
+                            onClick={handleCopySpectateLink}
+                            className="px-2.5 py-1 rounded-lg bg-[#E0F2FE] hover:bg-[#BAE6FD] border border-[#3B2322] text-[11px] font-extrabold text-[#0369A1] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            {copiedState === 'spectate' ? 'Copied!' : 'Spectate Link'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] font-extrabold text-[#765855] pt-1">
                       Shareable Invitation Message
                     </p>
                     <p className="text-xs font-semibold text-[#3B2322] break-all select-all">
                       {inviteMessage}
                     </p>
+
+                    {profile && profile.friends.length > 0 && (
+                      <div className="pt-2 border-t border-[#3B2322]/10 space-y-1.5">
+                        <p className="text-[11px] font-extrabold text-[#765855]">
+                          Quick-Invite Friends
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {profile.friends.slice(0, 5).map((f) => (
+                            <button
+                              key={f.profileId}
+                              type="button"
+                              onClick={() => onSendRoomInvite(f.profileId)}
+                              className="px-2.5 py-1 rounded-lg bg-[#FFF3B0] hover:bg-[#FFE97D] border border-[#3B2322] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Send className="w-3 h-3 text-[#FF4D7D]" />
+                              {f.displayName}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 

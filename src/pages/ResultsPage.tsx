@@ -17,8 +17,6 @@ import {
   TrendingUp,
   Trophy,
   UtensilsCrossed,
-  Volume2,
-  VolumeX,
   Zap,
 } from 'lucide-react';
 import { CHEF_MAP, COSMETIC_MAP, RARITY_META } from '../../shared/catalog.ts';
@@ -32,6 +30,7 @@ import type {
 } from '../../shared/types.ts';
 import { ChefAvatar } from '../components/ChefAvatar.tsx';
 import { ChefEmoteBar } from '../components/ChefEmoteBar.tsx';
+import { SoundControl } from '../components/SoundControl.tsx';
 import { soundEngine } from '../utils/soundEngine.ts';
 
 interface ResultsPageProps {
@@ -42,10 +41,9 @@ interface ResultsPageProps {
   emoteCooldownUntil: number;
   onSendEmote: (emoteId: ChefEmoteId) => void;
   onOpenWardrobe: (preferredChef?: ChefId) => void;
+  onOpenLeaderboard: () => void;
   onRequestRematch: () => void;
   onReturnHome: () => void;
-  muted: boolean;
-  onToggleMute: () => void;
 }
 
 type RevealStage = 'countdown_3' | 'countdown_2' | 'countdown_1' | 'bronze' | 'silver' | 'gold' | 'done';
@@ -140,10 +138,9 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   emoteCooldownUntil,
   onSendEmote,
   onOpenWardrobe,
+  onOpenLeaderboard,
   onRequestRematch,
   onReturnHome,
-  muted,
-  onToggleMute,
 }) => {
   // Always prefer server-authoritative finalRankings; fallback mirrors deterministic engine structure
   const rankings: FinalPlayerStanding[] = useMemo(() => {
@@ -197,6 +194,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
   const [replayNonce, setReplayNonce] = useState(0);
   const [statsTab, setStatsTab] = useState<'rounds' | 'players'>('rounds');
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedHighlights, setCopiedHighlights] = useState(false);
 
   const clearRevealTimers = useCallback(() => {
     timersRef.current.forEach((t) => clearTimeout(t));
@@ -288,6 +286,24 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     statsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const handleCopyHighlights = async () => {
+    const lines = [
+      `Kitchen Panic Match Summary (Room ${roomState.roomCode})`,
+      ...rankings.map((r) => `#${r.rank} ${r.playerName} — ${r.score} pts`),
+      ...roomState.matchHighlights.map(
+        (h) => `• R${h.roundNumber} [${h.badgeText}] ${h.title}: ${h.description}`
+      ),
+    ];
+    try {
+      await navigator.clipboard?.writeText(lines.join('\n'));
+      soundEngine.playPop();
+      setCopiedHighlights(true);
+      setTimeout(() => setCopiedHighlights(false), 2200);
+    } catch {
+      // ignore
+    }
+  };
+
   const inCountdown =
     stage === 'countdown_3' || stage === 'countdown_2' || stage === 'countdown_1';
   const showBronze =
@@ -303,7 +319,7 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
     (playerId ? roomState.matchRewardByPlayer?.[playerId] ?? null : null);
 
   return (
-    <div className="min-h-screen bg-kitchen-paper text-[#3B2322] flex flex-col relative overflow-hidden">
+    <div className="min-h-screen bg-kitchen-paper text-[#3B2322] flex flex-col relative overflow-hidden pt-safe pb-safe">
       {/* Winner Confetti Celebration */}
       {showGold && (
         <div className="pointer-events-none fixed inset-x-0 top-0 h-[440px] overflow-hidden z-20">
@@ -324,19 +340,20 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
 
       {/* Top Navigation */}
       <header className="border-b-2 border-[#3B2322]/15 bg-[#FFF8EE]/95 relative z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <span className="font-display text-xl font-extrabold text-[#3B2322] whitespace-nowrap shrink-0">
             Kitchen Panic
           </span>
           <span className="text-xs sm:text-sm font-bold text-[#765855] truncate">
-            Room {roomState.roomCode} · Match Finale
+            Room {roomState.roomCode} ·{' '}
+            {roomState.gameConfig.isRanked ? 'Ranked Match' : 'Custom / Unranked'}
           </span>
           <div className="flex items-center gap-2 shrink-0">
             {stage === 'done' ? (
               <button
                 type="button"
                 onClick={handleReplayReveal}
-                className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#FFF3B0] text-[#3B2322] font-display font-extrabold text-xs game-btn cursor-pointer whitespace-nowrap"
+                className="px-3.5 py-2 min-h-[40px] rounded-xl bg-white hover:bg-[#FFF3B0] text-[#3B2322] font-display font-extrabold text-xs game-btn cursor-pointer whitespace-nowrap"
               >
                 Replay Reveal
               </button>
@@ -344,19 +361,12 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
               <button
                 type="button"
                 onClick={handleSkipReveal}
-                className="px-3.5 py-2 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE58F] text-[#3B2322] font-display font-extrabold text-xs game-btn cursor-pointer whitespace-nowrap"
+                className="px-3.5 py-2 min-h-[40px] rounded-xl bg-[#FFF3B0] hover:bg-[#FFE58F] text-[#3B2322] font-display font-extrabold text-xs game-btn cursor-pointer whitespace-nowrap"
               >
                 Skip Reveal
               </button>
             )}
-            <button
-              type="button"
-              onClick={onToggleMute}
-              aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-              className="w-10 h-10 rounded-xl bg-white hover:bg-[#FFE5D4] text-[#3B2322] game-btn flex items-center justify-center cursor-pointer"
-            >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </button>
+            <SoundControl compact />
           </div>
         </div>
       </header>
@@ -781,6 +791,44 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
           </section>
         )}
 
+        {/* Server-Generated Match Highlights */}
+        {roomState.matchHighlights.length > 0 && showGold && (
+          <section className="rounded-3xl bg-white game-card p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-[#7C4DFF]" />
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#3B2322]">
+                  Match Highlights
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyHighlights}
+                className="px-3.5 py-2 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-xs font-extrabold game-btn inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedHighlights ? <Check className="w-3.5 h-3.5 text-[#159A73]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedHighlights ? 'Highlights Copied!' : 'Copy Highlights'}
+              </button>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {roomState.matchHighlights.map((h) => (
+                <div
+                  key={h.id}
+                  className="rounded-2xl border-2 border-[#3B2322]/20 p-3.5 space-y-1"
+                  style={{ backgroundColor: h.bgHex }}
+                >
+                  <div className="flex items-center justify-between text-[11px] font-extrabold">
+                    <span style={{ color: h.accentHex }}>{h.badgeText}</span>
+                    <span className="text-[#765855]">R{h.roundNumber}</span>
+                  </div>
+                  <p className="font-display font-extrabold text-sm text-[#3B2322]">{h.title}</p>
+                  <p className="text-xs font-semibold text-[#5D3F3D]">{h.description}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Round-by-Round Scoreboard & Match Statistics */}
         {showGold && (
           <section
@@ -1006,6 +1054,15 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({
             >
               <BarChart3 className="w-4 h-4" />
               View Match Statistics
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenLeaderboard}
+              className="px-4 py-3.5 rounded-2xl bg-[#EAE0FF] hover:bg-[#DDD0FF] text-[#4C1D95] font-display font-extrabold text-sm game-btn flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Trophy className="w-4 h-4" />
+              Global Leaderboards
             </button>
 
             <button

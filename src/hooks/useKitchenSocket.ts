@@ -5,6 +5,9 @@ import {
   LOBBY_CHAT_COOLDOWN_MS,
 } from '../../shared/catalog.ts';
 import type {
+  AccessibilityPreferences,
+  AnnouncementBanner,
+  ChallengeNotification,
   ChefEmoteId,
   ChefId,
   ClientMessage,
@@ -12,12 +15,24 @@ import type {
   DisasterChallengeState,
   EquippedCosmetics,
   KitchenDisaster,
+  LeaderboardEntry,
+  LeaderboardMetric,
+  LeaderboardPeriod,
   MatchRewardSummary,
+  MissionScope,
+  NotificationPreferences,
   PlayerProfilePublic,
+  PrivacyPreferences,
   PublicRoomState,
+  RoomGameConfig,
+  SeasonalEventMeta,
   ServerMessage,
+  SpectatorReactionId,
+  SupportedLanguage,
 } from '../../shared/types.ts';
+import type { CommunityHubPayload } from '../components/CommunityHubModal.tsx';
 import type { DisasterActionSubmitPayload } from '../components/DisasterMiniGames.tsx';
+import { EventSoundDeduper } from '../utils/audioPreferences.ts';
 import { soundEngine } from '../utils/soundEngine.ts';
 
 interface StoredSession {
@@ -26,12 +41,38 @@ interface StoredSession {
   playerToken: string;
 }
 
+interface StoredSpectatorSession {
+  roomCode: string;
+  spectatorId: string;
+  spectatorToken: string;
+}
+
 interface StoredProfileCredentials {
   profileId: string;
   profileToken: string;
 }
 
+export interface LeaderboardState {
+  metric: LeaderboardMetric;
+  period: LeaderboardPeriod;
+  friendsOnly: boolean;
+  page: number;
+  totalPages: number;
+  totalCount: number;
+  entries: LeaderboardEntry[];
+  myRank: number | null;
+}
+
+export interface SeasonalStatusState {
+  activeEvent: SeasonalEventMeta | null;
+  activeEndsAt: number | null;
+  upcomingEvents: Array<{ event: SeasonalEventMeta; startsAt: number; endsAt: number }>;
+  announcements: AnnouncementBanner[];
+  serverNow: number;
+}
+
 const SESSION_KEY = 'kitchen_panic_session_v1';
+const SPECTATOR_KEY = 'kitchen_panic_spectator_v1';
 const PROFILE_KEY = 'kitchen_panic_profile_v1';
 
 function readStoredSession(): StoredSession | null {
@@ -54,6 +95,32 @@ function saveStoredSession(session: StoredSession | null) {
       window.sessionStorage.removeItem(SESSION_KEY);
     } else {
       window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readStoredSpectatorSession(): StoredSpectatorSession | null {
+  try {
+    const raw = window.sessionStorage.getItem(SPECTATOR_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSpectatorSession;
+    if (parsed.roomCode && parsed.spectatorId && parsed.spectatorToken) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredSpectatorSession(session: StoredSpectatorSession | null) {
+  try {
+    if (!session) {
+      window.sessionStorage.removeItem(SPECTATOR_KEY);
+    } else {
+      window.sessionStorage.setItem(SPECTATOR_KEY, JSON.stringify(session));
     }
   } catch {
     // Ignore storage errors
@@ -105,8 +172,21 @@ export function useKitchenSocket() {
   const [connected, setConnected] = useState(false);
   const [roomState, setRoomState] = useState<PublicRoomState | null>(null);
   const [playerId, setPlayerId] = useState<string | null>(null);
+  const [spectatorId, setSpectatorId] = useState<string | null>(null);
   const [profile, setProfile] = useState<PlayerProfilePublic | null>(null);
+  const [profileToken, setProfileToken] = useState<string | null>(
+    () => readStoredProfile()?.profileToken ?? null
+  );
   const [lastMatchReward, setLastMatchReward] = useState<MatchRewardSummary | null>(null);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardState | null>(null);
+  const [seasonalStatus, setSeasonalStatus] = useState<SeasonalStatusState | null>(null);
+  const [communityHub, setCommunityHub] = useState<CommunityHubPayload | null>(null);
+  const [recoveryPasskey, setRecoveryPasskey] = useState<{
+    recoveryCode: string;
+    expiresAt: number;
+  } | null>(null);
+  const [announcements, setAnnouncements] = useState<AnnouncementBanner[]>([]);
+  const [challengeNotifs, setChallengeNotifs] = useState<ChallengeNotification[]>([]);
   const [emoteCooldownUntil, setEmoteCooldownUntil] = useState<number>(0);
   const [lobbyChatCooldownUntil, setLobbyChatCooldownUntil] = useState<number>(0);
   const [justJoinedPlayerIds, setJustJoinedPlayerIds] = useState<Record<string, number>>({});
@@ -127,16 +207,34 @@ export function useKitchenSocket() {
   const joinBadgeTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const serverClockOffsetRef = useRef<number>(0);
   const playerIdRef = useRef<string | null>(null);
+  const spectatorIdRef = useRef<string | null>(null);
   const profileRef = useRef<PlayerProfilePublic | null>(null);
   profileRef.current = profile;
+  const roomStateRef = useRef<PublicRoomState | null>(null);
+  roomStateRef.current = roomState;
   const prevPhaseRef = useRef<string | null>(null);
   const prevMyReadyRef = useRef<boolean>(false);
   const prevTickRef = useRef<number>(0);
   const prevLobbyTickRef = useRef<number>(0);
   const manualLeaveRef = useRef<boolean>(false);
+  const soundDeduperRef = useRef<EventSoundDeduper>(new EventSoundDeduper());
 
   const showToast = useCallback((message: string, tone: 'info' | 'success' | 'warning' = 'info') => {
     setToast({ id: Date.now(), message, tone });
+  }, []);
+
+  const pushChallengeNotifs = useCallback((incoming?: ChallengeNotification[]) => {
+    if (!incoming || incoming.length === 0) return;
+    setChallengeNotifs((prev) => {
+      const seen = new Set(prev.map((n) => n.id));
+      const additions = incoming.filter((n) => !seen.has(n.id));
+      if (additions.length === 0) return prev;
+      return [...prev, ...additions].slice(-4);
+    });
+  }, []);
+
+  const dismissChallengeNotif = useCallback((id: string) => {
+    setChallengeNotifs((prev) => prev.filter((n) => n.id !== id));
   }, []);
 
   const connect = useCallback(() => {
@@ -162,14 +260,24 @@ export function useKitchenSocket() {
           profileToken: storedProfile?.profileToken,
         } satisfies ClientMessage)
       );
+      ws.send(JSON.stringify({ type: 'get_seasonal_status' } satisfies ClientMessage));
 
       const existing = readStoredSession();
+      const existingSpectator = readStoredSpectatorSession();
       if (existing && !manualLeaveRef.current) {
         ws.send(
           JSON.stringify({
             type: 'reconnect_room',
             roomCode: existing.roomCode,
             playerToken: existing.playerToken,
+          } satisfies ClientMessage)
+        );
+      } else if (existingSpectator && !manualLeaveRef.current) {
+        ws.send(
+          JSON.stringify({
+            type: 'reconnect_spectator',
+            roomCode: existingSpectator.roomCode,
+            spectatorToken: existingSpectator.spectatorToken,
           } satisfies ClientMessage)
         );
       }
@@ -187,6 +295,7 @@ export function useKitchenSocket() {
         case 'profile_state': {
           setProfile(msg.profile);
           if (msg.profileToken) {
+            setProfileToken(msg.profileToken);
             saveStoredProfile({
               profileId: msg.profile.profileId,
               profileToken: msg.profileToken,
@@ -196,6 +305,7 @@ export function useKitchenSocket() {
             soundEngine.playRewardCoins();
             showToast(`Daily Chef Gift: +${msg.dailyCoinsGranted} Coins!`, 'success');
           }
+          pushChallengeNotifs(msg.notifications);
           break;
         }
 
@@ -203,11 +313,117 @@ export function useKitchenSocket() {
           setProfile(msg.profile);
           setLastMatchReward(msg.reward);
           soundEngine.playRewardCoins();
+          pushChallengeNotifs(msg.notifications);
+          break;
+        }
+
+        case 'challenge_notifications': {
+          soundEngine.playRewardCoins();
+          pushChallengeNotifs(msg.notifications);
+          break;
+        }
+
+        case 'notification_pushed': {
+          soundEngine.playChatPop();
+          showToast(msg.notification.title, 'info');
+          setProfile((prev) => {
+            if (!prev) return prev;
+            const exists = prev.notifications.some((n) => n.id === msg.notification.id);
+            const nextList = exists
+              ? prev.notifications
+              : [msg.notification, ...prev.notifications].slice(0, 40);
+            return {
+              ...prev,
+              notifications: nextList,
+              unreadNotificationCount: msg.unreadCount,
+            };
+          });
+          break;
+        }
+
+        case 'leaderboard_data': {
+          setLeaderboard({
+            metric: msg.metric,
+            period: msg.period,
+            friendsOnly: msg.friendsOnly,
+            page: msg.page,
+            totalPages: msg.totalPages,
+            totalCount: msg.totalCount,
+            entries: msg.entries,
+            myRank: msg.myRank,
+          });
+          break;
+        }
+
+        case 'seasonal_status_data': {
+          setSeasonalStatus({
+            activeEvent: msg.activeEvent,
+            activeEndsAt: msg.activeEndsAt,
+            upcomingEvents: msg.upcomingEvents,
+            announcements: msg.announcements,
+            serverNow: msg.serverNow,
+          });
+          setAnnouncements(msg.announcements);
+          break;
+        }
+
+        case 'announcements_updated': {
+          setAnnouncements(msg.announcements);
+          setSeasonalStatus((prev) =>
+            prev ? { ...prev, announcements: msg.announcements } : prev
+          );
+          break;
+        }
+
+        case 'community_hub_data': {
+          setCommunityHub({
+            featuredPresets: msg.featuredPresets,
+            myPresets: msg.myPresets,
+            savedPresets: msg.savedPresets,
+            totalPresets: msg.totalPresets,
+            page: msg.page,
+            totalPages: msg.totalPages,
+            challenges: msg.challenges,
+            competitions: msg.competitions,
+            showcaseChefs: msg.showcaseChefs,
+          });
+          break;
+        }
+
+        case 'preset_saved': {
+          showToast(`Preset "${msg.preset.title}" saved (${msg.preset.shareCode})!`, 'success');
+          break;
+        }
+
+        case 'recovery_code_generated': {
+          setRecoveryPasskey({
+            recoveryCode: msg.recoveryCode,
+            expiresAt: msg.expiresAt,
+          });
+          soundEngine.playPop();
+          showToast('Recovery passkey generated!', 'success');
+          break;
+        }
+
+        case 'account_deleted': {
+          saveStoredProfile(null);
+          saveStoredSession(null);
+          saveStoredSpectatorSession(null);
+          setProfileToken(null);
+          setRoomState(null);
+          setPlayerId(null);
+          setSpectatorId(null);
+          playerIdRef.current = null;
+          spectatorIdRef.current = null;
+          showToast('Account removed cleanly. Fresh chef guest profile created.', 'info');
           break;
         }
 
         case 'emote_triggered': {
-          soundEngine.playEmote(msg.emote.emoteId);
+          const emoteKey = `emote:${msg.playerId}:${msg.emote.triggeredAt}`;
+          if (soundDeduperRef.current.shouldPlay(emoteKey)) {
+            soundEngine.playEmote(msg.emote.emoteId);
+          }
           setRoomState((prev) => {
             if (!prev || prev.roomCode !== msg.roomCode) return prev;
             return {
@@ -221,7 +437,10 @@ export function useKitchenSocket() {
         }
 
         case 'lobby_chat_message': {
-          soundEngine.playChatPop();
+          const chatKey = `chat:${msg.message.id}`;
+          if (soundDeduperRef.current.shouldPlay(chatKey)) {
+            soundEngine.playChatPop();
+          }
           setRoomState((prev) => {
             if (!prev || prev.roomCode !== msg.roomCode) return prev;
             const exists = prev.lobbyChat.some((entry) => entry.id === msg.message.id);
@@ -251,7 +470,10 @@ export function useKitchenSocket() {
         }
 
         case 'lobby_player_joined': {
-          soundEngine.playJoinCelebrate();
+          const joinKey = `join:${msg.roomCode}:${msg.playerId}`;
+          if (soundDeduperRef.current.shouldPlay(joinKey)) {
+            soundEngine.playJoinCelebrate();
+          }
           const joinedAt = Date.now();
           setJustJoinedPlayerIds((prev) => ({ ...prev, [msg.playerId]: joinedAt }));
           if (joinBadgeTimersRef.current[msg.playerId]) {
@@ -270,6 +492,10 @@ export function useKitchenSocket() {
 
         case 'session_established': {
           manualLeaveRef.current = false;
+          saveStoredSpectatorSession(null);
+          spectatorIdRef.current = null;
+          setSpectatorId(null);
+
           playerIdRef.current = msg.playerId;
           setPlayerId(msg.playerId);
           saveStoredSession({
@@ -277,12 +503,52 @@ export function useKitchenSocket() {
             playerId: msg.playerId,
             playerToken: msg.playerToken,
           });
+          soundDeduperRef.current.reset();
+          soundDeduperRef.current.seedFromRoomState(msg.state);
           serverClockOffsetRef.current = msg.state.serverNow - Date.now();
           const myMe = msg.state.players.find((p) => p.id === msg.playerId);
           prevMyReadyRef.current = Boolean(myMe?.ready);
           prevPhaseRef.current = msg.state.phase;
           setRoomState(msg.state);
           setErrorMsg(null);
+          break;
+        }
+
+        case 'spectator_session_established': {
+          manualLeaveRef.current = false;
+          saveStoredSession(null);
+          playerIdRef.current = null;
+          setPlayerId(null);
+
+          spectatorIdRef.current = msg.spectatorId;
+          setSpectatorId(msg.spectatorId);
+          saveStoredSpectatorSession({
+            roomCode: msg.roomCode,
+            spectatorId: msg.spectatorId,
+            spectatorToken: msg.spectatorToken,
+          });
+          soundDeduperRef.current.reset();
+          soundDeduperRef.current.seedFromRoomState(msg.state);
+          serverClockOffsetRef.current = msg.state.serverNow - Date.now();
+          prevMyReadyRef.current = false;
+          prevPhaseRef.current = msg.state.phase;
+          setRoomState(msg.state);
+          setErrorMsg(null);
+          showToast(`Watching Room ${msg.roomCode} live`, 'info');
+          break;
+        }
+
+        case 'spectator_reaction_triggered': {
+          soundEngine.playPop();
+          setRoomState((prev) => {
+            if (!prev || prev.roomCode !== msg.roomCode) return prev;
+            const exists = prev.spectatorReactions.some((r) => r.id === msg.reaction.id);
+            if (exists) return prev;
+            return {
+              ...prev,
+              spectatorReactions: [...prev.spectatorReactions, msg.reaction].slice(-12),
+            };
+          });
           break;
         }
 
@@ -297,12 +563,33 @@ export function useKitchenSocket() {
           }
           prevMyReadyRef.current = nextReady;
 
+          if (msg.state.lobbyCountdownActive) {
+            const cKey = `lobby_countdown:${msg.state.lobbyCountdownEndsAt ?? 'active'}`;
+            if (soundDeduperRef.current.shouldPlay(cKey)) {
+              soundEngine.playCountdownStep(3);
+            }
+          }
+
+          if (msg.state.phase === 'COOKING') {
+            for (const p of msg.state.players) {
+              if (p.submitted && p.id !== myId) {
+                const subKey = `submit:${msg.state.roundNumber}:${p.id}`;
+                if (soundDeduperRef.current.shouldPlay(subKey)) {
+                  soundEngine.playPop();
+                }
+              }
+            }
+          }
+
           if (prevPhase && prevPhase !== msg.state.phase) {
             if (msg.state.phase === 'COOKING') {
               soundEngine.playBell();
               setLastDisasterBanner(null);
             } else if (msg.state.phase === 'ROUND_RESULTS') {
-              soundEngine.playFanfare();
+              const vKey = `verdict:${msg.state.roundNumber}`;
+              if (soundDeduperRef.current.shouldPlay(vKey)) {
+                soundEngine.playFanfare();
+              }
             } else if (msg.state.phase === 'MATCH_RESULTS') {
               soundEngine.playPop();
             } else if (msg.state.phase === 'ROUND_REVEAL') {
@@ -323,7 +610,11 @@ export function useKitchenSocket() {
         }
 
         case 'disaster_triggered': {
-          soundEngine.playDisasterAlert();
+          const round = roomStateRef.current?.roundNumber ?? 0;
+          const dKey = `disaster:${round}:${msg.disaster.id}:${msg.disasterEndsAt}`;
+          if (soundDeduperRef.current.shouldPlay(dKey)) {
+            soundEngine.playDisasterAlert(msg.disaster.id);
+          }
           const myId = playerIdRef.current;
           const knocked =
             myId && msg.knockedIngredientByPlayer
@@ -346,8 +637,11 @@ export function useKitchenSocket() {
 
         case 'kicked': {
           saveStoredSession(null);
+          saveStoredSpectatorSession(null);
           playerIdRef.current = null;
+          spectatorIdRef.current = null;
           setPlayerId(null);
+          setSpectatorId(null);
           setRoomState(null);
           setErrorMsg(msg.reason);
           soundEngine.playError();
@@ -355,8 +649,18 @@ export function useKitchenSocket() {
         }
 
         case 'error': {
-          if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'INVALID_SESSION') {
+          if (
+            msg.code === 'ROOM_NOT_FOUND' ||
+            msg.code === 'INVALID_SESSION' ||
+            msg.code === 'SPECTATORS_DISABLED'
+          ) {
             saveStoredSession(null);
+            saveStoredSpectatorSession(null);
+            if (spectatorIdRef.current && msg.code === 'SPECTATORS_DISABLED') {
+              spectatorIdRef.current = null;
+              setSpectatorId(null);
+              setRoomState(null);
+            }
           }
           setErrorMsg(msg.message);
           soundEngine.playError();
@@ -383,7 +687,7 @@ export function useKitchenSocket() {
     ws.onerror = () => {
       setConnected(false);
     };
-  }, [showToast]);
+  }, [showToast, pushChallengeNotifs]);
 
   useEffect(() => {
     connect();
@@ -456,20 +760,49 @@ export function useKitchenSocket() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const send = useCallback((msg: ClientMessage) => {
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      setErrorMsg('Reconnecting to kitchen server...');
-      connect();
-      return false;
-    }
-    ws.send(JSON.stringify(msg));
-    return true;
-  }, [connect]);
+  const send = useCallback(
+    (msg: ClientMessage) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        setErrorMsg('Reconnecting to kitchen server...');
+        connect();
+        return false;
+      }
+      ws.send(JSON.stringify(msg));
+      return true;
+    },
+    [connect]
+  );
 
+  // Account & Wardrobe Actions
   const claimDailyReward = useCallback(() => {
     return send({ type: 'claim_daily_reward' });
   }, [send]);
+
+  const claimMissionReward = useCallback(
+    (scope: MissionScope, missionId: string) => {
+      return send({ type: 'claim_mission_reward', scope, missionId });
+    },
+    [send]
+  );
+
+  const claimStreakMilestone = useCallback(
+    (milestoneDays: number) => {
+      return send({ type: 'claim_streak_milestone', milestoneDays });
+    },
+    [send]
+  );
+
+  const claimTutorialReward = useCallback(() => {
+    return send({ type: 'claim_tutorial_reward' });
+  }, [send]);
+
+  const setTutorialState = useCallback(
+    (updates: { completed?: boolean; hintsEnabled?: boolean; resetPractice?: boolean }) => {
+      return send({ type: 'set_tutorial_state', ...updates });
+    },
+    [send]
+  );
 
   const purchaseCosmetic = useCallback(
     (cosmeticId: string) => {
@@ -487,6 +820,158 @@ export function useKitchenSocket() {
     [send]
   );
 
+  const updateAccountProfile = useCallback(
+    (updates: {
+      displayName?: string;
+      avatarChefId?: ChefId;
+      hintsEnabled?: boolean;
+      appearOffline?: boolean;
+      showcasePublic?: boolean;
+      language?: SupportedLanguage;
+    }) => {
+      return send({ type: 'update_account_profile', ...updates });
+    },
+    [send]
+  );
+
+  const updateAccessibilityPrefs = useCallback(
+    (prefs: Partial<AccessibilityPreferences>) => {
+      return send({ type: 'update_accessibility_prefs', prefs });
+    },
+    [send]
+  );
+
+  const updatePrivacyPrefs = useCallback(
+    (prefs: Partial<PrivacyPreferences>) => {
+      return send({ type: 'update_privacy_prefs', prefs });
+    },
+    [send]
+  );
+
+  const blockPlayer = useCallback(
+    (targetProfileId: string) => send({ type: 'block_player', targetProfileId }),
+    [send]
+  );
+
+  const unblockPlayer = useCallback(
+    (targetProfileId: string) => send({ type: 'unblock_player', targetProfileId }),
+    [send]
+  );
+
+  const mutePlayer = useCallback(
+    (targetProfileId: string) => send({ type: 'mute_player', targetProfileId }),
+    [send]
+  );
+
+  const unmutePlayer = useCallback(
+    (targetProfileId: string) => send({ type: 'unmute_player', targetProfileId }),
+    [send]
+  );
+
+  const reportPlayer = useCallback(
+    (targetProfileId: string, targetName: string, reason: string, context?: string) =>
+      send({ type: 'report_player', targetProfileId, targetName, reason, context }),
+    [send]
+  );
+
+  const generateRecoveryCode = useCallback(() => {
+    return send({ type: 'generate_recovery_code' });
+  }, [send]);
+
+  const redeemRecoveryCode = useCallback(
+    (recoveryCode: string) => send({ type: 'redeem_recovery_code', recoveryCode }),
+    [send]
+  );
+
+  const deleteAccount = useCallback(
+    (confirmPhrase: string) => send({ type: 'delete_account', confirmPhrase }),
+    [send]
+  );
+
+  // Friends & Notifications
+  const addFriend = useCallback(
+    (friendCode: string) => send({ type: 'add_friend', friendCode }),
+    [send]
+  );
+
+  const removeFriend = useCallback(
+    (targetProfileId: string) => send({ type: 'remove_friend', targetProfileId }),
+    [send]
+  );
+
+  const sendRoomInvite = useCallback(
+    (targetProfileId: string) => send({ type: 'send_room_invite', targetProfileId }),
+    [send]
+  );
+
+  const acceptRoomInvite = useCallback(
+    (roomCode: string, playerName?: string, chefId?: ChefId) => {
+      manualLeaveRef.current = false;
+      setErrorMsg(null);
+      return send({ type: 'accept_room_invite', roomCode, playerName, chefId });
+    },
+    [send]
+  );
+
+  const markNotificationsRead = useCallback(
+    (notificationId?: string) => send({ type: 'mark_notifications_read', notificationId }),
+    [send]
+  );
+
+  const clearNotifications = useCallback(() => send({ type: 'clear_notifications' }), [send]);
+
+  const updateNotificationPrefs = useCallback(
+    (prefs: Partial<NotificationPreferences>) =>
+      send({ type: 'update_notification_prefs', prefs }),
+    [send]
+  );
+
+  // Leaderboards, Seasonal, Community Presets
+  const fetchLeaderboard = useCallback(
+    (params: {
+      metric: LeaderboardMetric;
+      period: LeaderboardPeriod;
+      friendsOnly?: boolean;
+      page?: number;
+      pageSize?: number;
+    }) => send({ type: 'get_leaderboard', ...params }),
+    [send]
+  );
+
+  const fetchSeasonalStatus = useCallback(() => send({ type: 'get_seasonal_status' }), [send]);
+
+  const fetchCommunityHub = useCallback(
+    (page?: number) => send({ type: 'get_community_hub', page }),
+    [send]
+  );
+
+  const saveCustomPreset = useCallback(
+    (title: string, description: string, config: RoomGameConfig, isPublic = true) =>
+      send({ type: 'save_custom_preset', title, description, config, isPublic }),
+    [send]
+  );
+
+  const toggleLikePreset = useCallback(
+    (presetId: string) => send({ type: 'toggle_like_preset', presetId }),
+    [send]
+  );
+
+  const rateCustomPreset = useCallback(
+    (presetId: string, stars: number) => send({ type: 'rate_custom_preset', presetId, stars }),
+    [send]
+  );
+
+  const reportCustomPreset = useCallback(
+    (presetId: string, reason: string) => send({ type: 'report_custom_preset', presetId, reason }),
+    [send]
+  );
+
+  const saveFavoritePreset = useCallback(
+    (presetId: string) => send({ type: 'save_favorite_preset', presetId }),
+    [send]
+  );
+
+  // Lobby & Match Social
   const sendEmote = useCallback(
     (emoteId: ChefEmoteId) => {
       const now = Date.now();
@@ -513,8 +998,9 @@ export function useKitchenSocket() {
     [send, lobbyChatCooldownUntil]
   );
 
+  // Room & Spectator Lifecycle
   const createRoom = useCallback(
-    (playerName: string, chefId?: ChefId) => {
+    (playerName: string, chefId?: ChefId, gameConfig?: Partial<RoomGameConfig>) => {
       manualLeaveRef.current = false;
       setErrorMsg(null);
       return send({
@@ -522,7 +1008,15 @@ export function useKitchenSocket() {
         playerName,
         chefId,
         cosmetics: profileRef.current?.equippedCosmetics,
+        gameConfig,
       });
+    },
+    [send]
+  );
+
+  const updateRoomConfig = useCallback(
+    (gameConfig: Partial<RoomGameConfig>) => {
+      return send({ type: 'update_room_config', gameConfig });
     },
     [send]
   );
@@ -538,6 +1032,39 @@ export function useKitchenSocket() {
         chefId,
         cosmetics: profileRef.current?.equippedCosmetics,
       });
+    },
+    [send]
+  );
+
+  const joinSpectator = useCallback(
+    (roomCode: string, spectatorName: string) => {
+      manualLeaveRef.current = false;
+      setErrorMsg(null);
+      return send({ type: 'join_spectator', roomCode, spectatorName });
+    },
+    [send]
+  );
+
+  const leaveSpectator = useCallback(() => {
+    manualLeaveRef.current = true;
+    saveStoredSpectatorSession(null);
+    send({ type: 'leave_spectator' });
+    spectatorIdRef.current = null;
+    setSpectatorId(null);
+    setRoomState(null);
+    setErrorMsg(null);
+  }, [send]);
+
+  const sendSpectatorReaction = useCallback(
+    (reactionId: SpectatorReactionId) => {
+      return send({ type: 'send_spectator_reaction', reactionId });
+    },
+    [send]
+  );
+
+  const toggleAllowSpectators = useCallback(
+    (allow: boolean) => {
+      return send({ type: 'toggle_allow_spectators', allow });
     },
     [send]
   );
@@ -581,10 +1108,15 @@ export function useKitchenSocket() {
     send({ type: 'start_match_countdown' });
   }, [send]);
 
+  // Gameplay Actions (with stale-round guard via expectedRound)
   const selectIngredient = useCallback(
     (ingredientId: string) => {
-      soundEngine.playPop();
-      send({ type: 'select_ingredient', ingredientId });
+      soundEngine.playPlaceIngredient();
+      send({
+        type: 'select_ingredient',
+        ingredientId,
+        expectedRound: roomStateRef.current?.roundNumber,
+      });
     },
     [send]
   );
@@ -592,14 +1124,21 @@ export function useKitchenSocket() {
   const removeIngredient = useCallback(
     (ingredientId: string) => {
       soundEngine.playRemove();
-      send({ type: 'remove_ingredient', ingredientId });
+      send({
+        type: 'remove_ingredient',
+        ingredientId,
+        expectedRound: roomStateRef.current?.roundNumber,
+      });
     },
     [send]
   );
 
   const clearBowl = useCallback(() => {
     soundEngine.playRemove();
-    send({ type: 'clear_bowl' });
+    send({
+      type: 'clear_bowl',
+      expectedRound: roomStateRef.current?.roundNumber,
+    });
   }, [send]);
 
   const performCookingAction = useCallback(
@@ -609,26 +1148,40 @@ export function useKitchenSocket() {
       fillLevel?: number;
       placedCount?: number;
     }) => {
-      send({ type: 'perform_cooking_action', ...input });
+      send({
+        type: 'perform_cooking_action',
+        ...input,
+        expectedRound: roomStateRef.current?.roundNumber,
+      });
     },
     [send]
   );
 
   const performDisasterAction = useCallback(
     (input: DisasterActionSubmitPayload) => {
-      send({ type: 'disaster_action', ...input });
+      send({
+        type: 'disaster_action',
+        ...input,
+        expectedRound: roomStateRef.current?.roundNumber,
+      });
     },
     [send]
   );
 
   const clearDisaster = useCallback(() => {
     soundEngine.playDisasterFix();
-    send({ type: 'clear_disaster' });
+    send({
+      type: 'clear_disaster',
+      expectedRound: roomStateRef.current?.roundNumber,
+    });
   }, [send]);
 
   const submitDish = useCallback(() => {
     soundEngine.playSubmit();
-    send({ type: 'submit_dish' });
+    send({
+      type: 'submit_dish',
+      expectedRound: roomStateRef.current?.roundNumber,
+    });
   }, [send]);
 
   const requestRematch = useCallback(() => {
@@ -642,8 +1195,17 @@ export function useKitchenSocket() {
     connected,
     roomState,
     playerId,
+    spectatorId,
     profile,
+    profileToken,
     lastMatchReward,
+    leaderboard,
+    seasonalStatus,
+    communityHub,
+    recoveryPasskey,
+    announcements,
+    challengeNotifs,
+    dismissChallengeNotif,
     emoteCooldownUntil,
     lobbyChatCooldownUntil,
     justJoinedPlayerIds,
@@ -654,12 +1216,47 @@ export function useKitchenSocket() {
     toast,
     lastDisasterBanner,
     claimDailyReward,
+    claimMissionReward,
+    claimStreakMilestone,
+    claimTutorialReward,
+    setTutorialState,
     purchaseCosmetic,
     equipCosmetics,
+    updateAccountProfile,
+    updateAccessibilityPrefs,
+    updatePrivacyPrefs,
+    blockPlayer,
+    unblockPlayer,
+    mutePlayer,
+    unmutePlayer,
+    reportPlayer,
+    generateRecoveryCode,
+    redeemRecoveryCode,
+    deleteAccount,
+    addFriend,
+    removeFriend,
+    sendRoomInvite,
+    acceptRoomInvite,
+    markNotificationsRead,
+    clearNotifications,
+    updateNotificationPrefs,
+    fetchLeaderboard,
+    fetchSeasonalStatus,
+    fetchCommunityHub,
+    saveCustomPreset,
+    toggleLikePreset,
+    rateCustomPreset,
+    reportCustomPreset,
+    saveFavoritePreset,
     sendEmote,
     sendLobbyChat,
     createRoom,
+    updateRoomConfig,
     joinRoom,
+    joinSpectator,
+    leaveSpectator,
+    sendSpectatorReaction,
+    toggleAllowSpectators,
     leaveRoom,
     updateProfile,
     toggleReady,

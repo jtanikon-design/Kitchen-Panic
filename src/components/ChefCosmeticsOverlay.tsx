@@ -115,6 +115,67 @@ export const ChefHatOverlay: React.FC<{ hatId: string | null }> = ({ hatId }) =>
         </svg>
       );
 
+    case 'star_toque':
+      return (
+        <svg viewBox="0 0 120 58" className="w-[84%] h-auto drop-shadow-sm">
+          <path
+            d="M24 46 C12 40 14 22 28 20 C32 7 50 4 60 8 C70 4 88 7 92 20 C106 22 108 40 96 46 Z"
+            fill="#FFFDF5"
+            stroke="#3B2322"
+            strokeWidth="4.5"
+            strokeLinejoin="round"
+          />
+          <rect x="24" y="40" width="72" height="13" rx="5" fill="#FACC15" stroke="#3B2322" strokeWidth="4" />
+          <polygon
+            points="60,12 63.5,21 73,21 65.5,26.5 68,35.5 60,30 52,35.5 54.5,26.5 47,21 56.5,21"
+            fill="#FACC15"
+            stroke="#3B2322"
+            strokeWidth="2.6"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'pumpkin_hat':
+      return (
+        <svg viewBox="0 0 120 58" className="w-[84%] h-auto drop-shadow-sm">
+          <path
+            d="M20 48 C22 24 40 16 60 16 C80 16 98 24 100 48 Z"
+            fill="#FB923C"
+            stroke="#3B2322"
+            strokeWidth="4.5"
+            strokeLinejoin="round"
+          />
+          <path d="M44 19 Q40 34 42 48 M76 19 Q80 34 78 48 M60 16 V48" stroke="#C2410C" strokeWidth="2.8" fill="none" />
+          <path d="M56 16 Q58 6 66 5 L68 13 Q62 14 62 18 Z" fill="#15803D" stroke="#3B2322" strokeWidth="3" strokeLinejoin="round" />
+        </svg>
+      );
+
+    case 'sun_visor':
+      return (
+        <svg viewBox="0 0 120 50" className="w-[88%] h-auto drop-shadow-sm">
+          <path d="M22 32 Q60 18 98 32" stroke="#FF4D7D" strokeWidth="10" strokeLinecap="round" fill="none" />
+          <path d="M22 32 Q60 18 98 32" stroke="#3B2322" strokeWidth="3" strokeLinecap="round" fill="none" />
+          <path
+            d="M16 32 Q60 44 104 32 Q92 48 60 48 Q28 48 16 32 Z"
+            fill="#FEF08A"
+            stroke="#3B2322"
+            strokeWidth="4"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+
+    case 'party_cone_hat':
+      return (
+        <svg viewBox="0 0 120 64" className="w-[78%] h-auto drop-shadow-sm">
+          <polygon points="60,8 28,54 92,54" fill="#A78BFA" stroke="#3B2322" strokeWidth="4.5" strokeLinejoin="round" />
+          <line x1="44" y1="32" x2="76" y2="32" stroke="#FEF08A" strokeWidth="5" strokeLinecap="round" />
+          <line x1="36" y1="44" x2="84" y2="44" stroke="#FF7AA2" strokeWidth="5" strokeLinecap="round" />
+          <circle cx="60" cy="8" r="7" fill="#FF4D7D" stroke="#3B2322" strokeWidth="3" />
+        </svg>
+      );
+
     default:
       return null;
   }
@@ -249,6 +310,14 @@ export const ChefInsideLayersOverlay: React.FC<OverlayProps> = ({ cosmetics }) =
         </g>
       )}
 
+      {cosmetics.apron === 'beginner_apron' && (
+        <g>
+          <rect x="27" y="79" width="46" height="22" rx="4" fill="#CFF5E7" stroke="#3B2322" strokeWidth="2.4" />
+          <circle cx="50" cy="89" r="6" fill="#FFF3B0" stroke="#3B2322" strokeWidth="1.8" />
+          <path d="M47 89 L49 91 L53 87" fill="none" stroke="#159A73" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+      )}
+
       {/* 4. COLLAR & FACE ACCESSORIES */}
       {cosmetics.accessory === 'bows' && (
         <g transform="translate(50 79)">
@@ -281,6 +350,39 @@ export const ChefInsideLayersOverlay: React.FC<OverlayProps> = ({ cosmetics }) =
           <line x1="73.5" y1="45" x2="80" y2="43" stroke="#3B2322" strokeWidth="2.4" />
           <path d="M32 42 L36 39" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
           <path d="M58 42 L62 39" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
+        </g>
+      )}
+
+      {cosmetics.accessory === 'festive_scarf' && (
+        <g>
+          <path
+            d="M24 76 Q50 86 76 76 Q74 84 50 90 Q26 84 24 76 Z"
+            fill="#38BDF8"
+            stroke="#3B2322"
+            strokeWidth="2.2"
+          />
+          <path d="M56 83 L67 96 L56 98 L49 85 Z" fill="#38BDF8" stroke="#3B2322" strokeWidth="2.2" strokeLinejoin="round" />
+          <circle cx="38" cy="82" r="2" fill="#FFFFFF" />
+          <circle cx="58" cy="88" r="2" fill="#FFFFFF" />
+          <circle cx="63" cy="82" r="2" fill="#FFFFFF" />
+        </g>
+      )}
+
+      {cosmetics.accessory === 'heart_shades' && (
+        <g>
+          <path
+            d="M36 55 C28 50 24 44 28 39 C31 36 35 38 36 41 C37 38 41 36 44 39 C48 44 44 50 36 55 Z"
+            fill="rgba(255,77,125,0.45)"
+            stroke="#3B2322"
+            strokeWidth="2.4"
+          />
+          <path
+            d="M64 55 C56 50 52 44 56 39 C59 36 63 38 64 41 C65 38 69 36 72 39 C76 44 72 50 64 55 Z"
+            fill="rgba(255,77,125,0.45)"
+            stroke="#3B2322"
+            strokeWidth="2.4"
+          />
+          <line x1="46" y1="43" x2="54" y2="43" stroke="#3B2322" strokeWidth="2.4" />
         </g>
       )}
 

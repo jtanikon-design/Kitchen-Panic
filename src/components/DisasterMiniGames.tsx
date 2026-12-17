@@ -116,7 +116,7 @@ const StoveFireMiniGame: React.FC<{
 
   const handleSpray = () => {
     if (disabled) return;
-    soundEngine.playPop();
+    soundEngine.playExtinguishSpray();
     setSprayBurst(true);
     setTimeout(() => setSprayBurst(false), 180);
     onSubmitAction({ actionType: 'extinguish_tap' });
@@ -158,7 +158,7 @@ const StoveFireMiniGame: React.FC<{
         type="button"
         disabled={disabled}
         onClick={handleSpray}
-        className="px-6 py-3.5 rounded-2xl bg-[#FF4D7D] hover:bg-[#FF3369] text-white font-display font-extrabold text-sm game-btn flex items-center gap-2 shrink-0 cursor-pointer disabled:opacity-50"
+        className="w-full sm:w-auto min-h-[48px] px-6 py-3.5 rounded-2xl bg-[#FF4D7D] hover:bg-[#FF3369] text-white font-display font-extrabold text-sm game-btn flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-50 touch-none"
       >
         <Flame className="w-4 h-4" />
         Spray Foam ({remaining} left)
@@ -204,7 +204,7 @@ const HungryPigeonMiniGame: React.FC<{
   const handleCatch = () => {
     if (disabled || submitted) return;
     setSubmitted(true);
-    soundEngine.playPop();
+    soundEngine.playPigeonFlap();
     onSubmitAction({ actionType: 'catch_pigeon', timingValue: Math.round(posRef.current) });
   };
 
@@ -254,7 +254,7 @@ const HungryPigeonMiniGame: React.FC<{
         type="button"
         disabled={disabled || submitted}
         onClick={handleCatch}
-        className="w-full py-3 rounded-2xl bg-[#159A73] hover:bg-[#108260] text-white font-display font-extrabold text-sm game-btn cursor-pointer disabled:opacity-50"
+        className="w-full min-h-[48px] py-3 rounded-2xl bg-[#159A73] hover:bg-[#108260] text-white font-display font-extrabold text-sm game-btn cursor-pointer disabled:opacity-50 touch-none"
       >
         {submitted ? 'Net Thrown!' : 'Throw Catch Net!'}
       </button>
@@ -297,6 +297,8 @@ const TomatoAttackMiniGame: React.FC<{
   const onSubmitRef = useRef(onSubmitAction);
   onSubmitRef.current = onSubmitAction;
 
+  const swipeStartXRef = useRef<number | null>(null);
+
   const moveLeft = () => {
     if (disabled || submittedRef.current) return;
     soundEngine.playPop();
@@ -307,6 +309,12 @@ const TomatoAttackMiniGame: React.FC<{
     if (disabled || submittedRef.current) return;
     soundEngine.playPop();
     setChefLane((prev) => (prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2));
+  };
+
+  const jumpToLane = (lane: 0 | 1 | 2) => {
+    if (disabled || submittedRef.current) return;
+    soundEngine.playPop();
+    setChefLane(lane);
   };
 
   useEffect(() => {
@@ -342,7 +350,7 @@ const TomatoAttackMiniGame: React.FC<{
             if (w.lane === laneRef.current) {
               hitsRef.current += 1;
               setHits(hitsRef.current);
-              soundEngine.playError();
+              soundEngine.playTomatoSplat();
             }
             return { ...w, y: 85, resolved: true };
           }
@@ -370,7 +378,7 @@ const TomatoAttackMiniGame: React.FC<{
     <div className="rounded-2xl bg-[#FFFDF9] border-2 border-[#3B2322] p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <p className="font-display font-extrabold text-sm text-[#3B2322]">
-          Dodge the 3 flying tomatoes! (Use Left / Right or A / D keys)
+          Dodge the 3 flying tomatoes! (Tap lane, swipe, or A / D keys)
         </p>
         <span
           className={`text-xs font-extrabold px-2.5 py-0.5 rounded-lg border ${
@@ -383,12 +391,31 @@ const TomatoAttackMiniGame: React.FC<{
         </span>
       </div>
 
-      {/* 3 Kitchen Lanes */}
-      <div className="relative h-32 rounded-2xl bg-[#FFF8EE] border-2 border-[#3B2322] overflow-hidden grid grid-cols-3">
-        {[0, 1, 2].map((lane) => (
-          <div
+      {/* 3 Kitchen Lanes (supports horizontal swipe & direct lane tap on mobile) */}
+      <div
+        className="relative h-32 rounded-2xl bg-[#FFF8EE] border-2 border-[#3B2322] overflow-hidden grid grid-cols-3 touch-none select-none"
+        onPointerDown={(e) => {
+          swipeStartXRef.current = e.clientX;
+        }}
+        onPointerUp={(e) => {
+          if (swipeStartXRef.current === null) return;
+          const dx = e.clientX - swipeStartXRef.current;
+          swipeStartXRef.current = null;
+          if (dx <= -28) {
+            moveLeft();
+          } else if (dx >= 28) {
+            moveRight();
+          }
+        }}
+      >
+        {([0, 1, 2] as const).map((lane) => (
+          <button
             key={lane}
-            className="relative border-r last:border-r-0 border-dashed border-[#3B2322]/20"
+            type="button"
+            disabled={disabled || submitted}
+            onClick={() => jumpToLane(lane)}
+            aria-label={`Move to lane ${lane + 1}`}
+            className="relative border-r last:border-r-0 border-dashed border-[#3B2322]/20 cursor-pointer focus:outline-none"
           >
             {waves
               .filter((w) => w.lane === lane && !w.resolved && w.y >= -15)
@@ -403,7 +430,7 @@ const TomatoAttackMiniGame: React.FC<{
               ))}
 
             {chefLane === lane && (
-              <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2">
+              <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2 pointer-events-none">
                 <ChefAvatar
                   chefId={chefId}
                   size="sm"
@@ -413,7 +440,7 @@ const TomatoAttackMiniGame: React.FC<{
                 />
               </div>
             )}
-          </div>
+          </button>
         ))}
       </div>
 
@@ -422,7 +449,7 @@ const TomatoAttackMiniGame: React.FC<{
           type="button"
           disabled={disabled || submitted || chefLane === 0}
           onClick={moveLeft}
-          className="py-2.5 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-sm game-btn flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+          className="min-h-[48px] py-3 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-sm game-btn flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 touch-none"
         >
           <ArrowLeft className="w-4 h-4" />
           Dodge Left
@@ -431,7 +458,7 @@ const TomatoAttackMiniGame: React.FC<{
           type="button"
           disabled={disabled || submitted || chefLane === 2}
           onClick={moveRight}
-          className="py-2.5 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-sm game-btn flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+          className="min-h-[48px] py-3 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-sm game-btn flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 touch-none"
         >
           Dodge Right
           <ArrowRight className="w-4 h-4" />
@@ -459,9 +486,11 @@ const ButterSlipMiniGame: React.FC<{
   const onSubmitRef = useRef(onSubmitAction);
   onSubmitRef.current = onSubmitAction;
 
+  const swipeLastXRef = useRef<number | null>(null);
+
   const nudge = (delta: number) => {
     if (disabled || submittedRef.current) return;
-    soundEngine.playPop();
+    soundEngine.playButterWobble();
     tiltRef.current = Math.max(-100, Math.min(100, tiltRef.current + delta));
     setTilt(tiltRef.current);
   };
@@ -527,10 +556,29 @@ const ButterSlipMiniGame: React.FC<{
   const indicatorLeftPct = Math.max(4, Math.min(96, 50 + tilt * 0.45));
 
   return (
-    <div className="rounded-2xl bg-[#FFFDF9] border-2 border-[#3B2322] p-4 space-y-3">
+    <div
+      className="rounded-2xl bg-[#FFFDF9] border-2 border-[#3B2322] p-4 space-y-3 touch-none select-none"
+      onPointerDown={(e) => {
+        swipeLastXRef.current = e.clientX;
+      }}
+      onPointerMove={(e) => {
+        if (swipeLastXRef.current === null) return;
+        const dx = e.clientX - swipeLastXRef.current;
+        if (Math.abs(dx) >= 14) {
+          nudge(dx > 0 ? 14 : -14);
+          swipeLastXRef.current = e.clientX;
+        }
+      }}
+      onPointerUp={() => {
+        swipeLastXRef.current = null;
+      }}
+      onPointerCancel={() => {
+        swipeLastXRef.current = null;
+      }}
+    >
       <div className="flex items-center justify-between gap-2">
         <p className="font-display font-extrabold text-sm text-[#3B2322]">
-          Stay upright on the melted butter! Hold center ({progressPct}%)
+          Stay upright on the melted butter! Drag or tap to balance ({progressPct}%)
         </p>
         <span className="text-xs font-extrabold text-[#D97706]">Slip = 1.5s Pause!</span>
       </div>
@@ -568,7 +616,7 @@ const ButterSlipMiniGame: React.FC<{
           type="button"
           disabled={disabled || submitted}
           onClick={() => nudge(-24)}
-          className="py-2.5 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-sm game-btn flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+          className="min-h-[48px] py-3 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-sm game-btn flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 touch-none"
         >
           <ArrowLeft className="w-4 h-4" />
           Lean Left
@@ -577,7 +625,7 @@ const ButterSlipMiniGame: React.FC<{
           type="button"
           disabled={disabled || submitted}
           onClick={() => nudge(24)}
-          className="py-2.5 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-sm game-btn flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+          className="min-h-[48px] py-3 rounded-xl bg-[#FFF3B0] hover:bg-[#FFE97D] text-[#3B2322] font-display font-extrabold text-sm game-btn flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 touch-none"
         >
           Lean Right
           <ArrowRight className="w-4 h-4" />
@@ -623,7 +671,7 @@ const BlenderExplosionMiniGame: React.FC<{
   const handleStop = () => {
     if (disabled || submitted) return;
     setSubmitted(true);
-    soundEngine.playPop();
+    soundEngine.playBlenderWhir();
     onSubmitAction({ actionType: 'stop_blender', timingValue: Math.round(needleRef.current) });
   };
 
@@ -659,7 +707,7 @@ const BlenderExplosionMiniGame: React.FC<{
         type="button"
         disabled={disabled || submitted}
         onClick={handleStop}
-        className="w-full py-3 rounded-2xl bg-[#7C4DFF] hover:bg-[#6A38F5] text-white font-display font-extrabold text-sm game-btn flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+        className="w-full min-h-[48px] py-3 rounded-2xl bg-[#7C4DFF] hover:bg-[#6A38F5] text-white font-display font-extrabold text-sm game-btn flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 touch-none"
       >
         <ShieldAlert className="w-4 h-4" />
         {submitted ? 'Lid Pressed!' : 'STOP BLENDER NOW!'}
@@ -682,7 +730,7 @@ const PowerOutageMiniGame: React.FC<{
   const handlePick = (id: string) => {
     if (disabled || picked) return;
     setPicked(id);
-    soundEngine.playPop();
+    soundEngine.playPowerZap();
     onSubmitAction({ actionType: 'identify_silhouette', ingredientId: id });
   };
 

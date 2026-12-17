@@ -5,7 +5,9 @@ import {
   Check,
   ChefHat,
   Clock,
+  Eye,
   Flame,
+  Lightbulb,
   Lock,
   LogOut,
   RotateCcw,
@@ -15,8 +17,6 @@ import {
   Sparkles,
   Trash2,
   Utensils,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +25,7 @@ import {
   INGREDIENT_MAP,
   INGREDIENTS,
   MAX_BOWL_SIZE,
+  SEASONAL_EVENT_MAP,
 } from '../../shared/catalog.ts';
 import type {
   ChefEmoteId,
@@ -52,6 +53,9 @@ import {
   DishIllustration,
   IngredientIllustration,
 } from '../components/FoodIllustrations.tsx';
+import { KitchenBuddyToast } from '../components/KitchenBuddyToast.tsx';
+import { SoundControl } from '../components/SoundControl.tsx';
+import { useI18n } from '../i18n/index.tsx';
 import { soundEngine } from '../utils/soundEngine.ts';
 
 interface GameplayPageProps {
@@ -60,6 +64,9 @@ interface GameplayPageProps {
   secondsLeft: number;
   disasterSecondsLeft: number;
   emoteCooldownUntil: number;
+  hintsEnabled: boolean;
+  colorBlindMode: boolean;
+  onToggleHints: () => void;
   onSendEmote: (emoteId: ChefEmoteId) => void;
   errorMsg: string | null;
   onClearError: () => void;
@@ -78,8 +85,6 @@ interface GameplayPageProps {
   onClearDisaster: () => void;
   onSubmitDish: () => void;
   onLeaveRoom: () => void;
-  muted: boolean;
-  onToggleMute: () => void;
 }
 
 const CATEGORY_TABS: Array<{ id: 'all' | IngredientCategory; label: string }> = [
@@ -110,6 +115,9 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
   secondsLeft,
   disasterSecondsLeft,
   emoteCooldownUntil,
+  hintsEnabled,
+  colorBlindMode,
+  onToggleHints,
   onSendEmote,
   errorMsg,
   onClearError,
@@ -121,9 +129,9 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
   onPerformDisasterAction,
   onSubmitDish,
   onLeaveRoom,
-  muted,
-  onToggleMute,
 }) => {
+  const { translateIngredient, translateRecipe, translateDisaster, translateCookingAction } =
+    useI18n();
   const [category, setCategory] = useState<'all' | IngredientCategory>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -366,10 +374,23 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
 
   const currentStationActionDone = myCompletedMap[activeStation];
 
+  const seasonalPatternClass = roomState.activeSeasonEventId
+    ? SEASONAL_EVENT_MAP[roomState.activeSeasonEventId]?.patternClass ?? ''
+    : '';
+  const translatedRecipe = recipe ? translateRecipe(recipe) : null;
+  const translatedDisaster = disaster
+    ? translateDisaster(
+        disaster.id,
+        disaster.title,
+        disaster.subtitle,
+        disaster.actionLabel
+      )
+    : null;
+
   return (
     <div
       onMouseMove={handleMouseMove}
-      className={`min-h-screen bg-kitchen-paper text-[#3B2322] flex flex-col relative overflow-x-hidden ${
+      className={`min-h-screen bg-kitchen-paper text-[#3B2322] flex flex-col relative overflow-x-hidden pt-safe pb-safe ${seasonalPatternClass} ${
         isShaking ? 'animate-screen-shake' : ''
       }`}
     >
@@ -405,24 +426,34 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
 
       {/* Top Match HUD */}
       <header className="sticky top-0 z-30 bg-[#FFF8EE]/95 backdrop-blur-sm border-b-2 border-[#3B2322]/15">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-9 h-9 rounded-xl bg-[#FFD6E0] border-2 border-[#3B2322] shadow-[0_2px_0_#3B2322] flex items-center justify-center text-[#FF4D7D] shrink-0">
               <ChefHat className="w-5 h-5" />
             </span>
             <div className="min-w-0">
               <p className="font-display font-extrabold text-sm sm:text-base leading-tight truncate">
                 Kitchen {roomState.roomCode}
+                {roomState.gameConfig.teamScoring && (
+                  <span className="ml-2 text-xs text-[#159A73]">
+                    Team: {roomState.teamScore}
+                  </span>
+                )}
               </p>
               <p className="text-xs font-bold text-[#765855] whitespace-nowrap">
                 Round {roomState.roundNumber} of {roomState.totalRounds}
+                {roomState.spectatorCount > 0 && (
+                  <span className="ml-2 inline-flex items-center gap-0.5 text-[#0284C7]">
+                    · <Eye className="w-3 h-3 inline" /> {roomState.spectatorCount}
+                  </span>
+                )}
               </p>
             </div>
           </div>
 
           {/* Server-Authoritative Oven Timer */}
           <div
-            className={`px-4 py-1.5 rounded-2xl border-2 border-[#3B2322] shadow-[0_3px_0_#3B2322] flex items-center gap-2 font-mono-tabular font-extrabold text-lg sm:text-xl transition-colors ${
+            className={`px-3 sm:px-4 py-1.5 rounded-2xl border-2 border-[#3B2322] shadow-[0_3px_0_#3B2322] flex items-center gap-1.5 font-mono-tabular font-extrabold text-base sm:text-xl transition-colors ${
               roomState.phase === 'COOKING' && secondsLeft <= 8
                 ? 'bg-[#FFE3E6] text-[#D62828] animate-wiggle-panic'
                 : 'bg-[#FFF3B0] text-[#3B2322]'
@@ -432,15 +463,20 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
             <span>00:{String(secondsLeft).padStart(2, '0')}</span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={onToggleMute}
-              aria-label={muted ? 'Unmute kitchen sounds' : 'Mute kitchen sounds'}
-              className="w-10 h-10 rounded-xl bg-white hover:bg-[#FFE5D4] text-[#3B2322] game-btn flex items-center justify-center cursor-pointer"
+              onClick={onToggleHints}
+              aria-label={hintsEnabled ? 'Hide Kitchen Buddy hints' : 'Show Kitchen Buddy hints'}
+              title={hintsEnabled ? 'Kitchen Buddy Hints On' : 'Kitchen Buddy Hints Off'}
+              className={`w-10 h-10 rounded-xl game-btn flex items-center justify-center cursor-pointer ${
+                hintsEnabled ? 'bg-[#FFF3B0] text-[#D97706]' : 'bg-white text-[#765855]'
+              }`}
             >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              <Lightbulb className="w-4 h-4" />
             </button>
+
+            <SoundControl compact />
 
             {confirmLeave ? (
               <div className="flex items-center gap-1.5 bg-[#FFE3E6] border-2 border-[#3B2322] rounded-xl px-2.5 py-1">
@@ -464,7 +500,7 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmLeave(true)}
-                className="px-3.5 py-2 rounded-xl bg-white hover:bg-[#FFE3E6] text-xs font-extrabold text-[#3B2322] game-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-white hover:bg-[#FFE3E6] text-xs font-extrabold text-[#3B2322] game-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Leave</span>
@@ -505,9 +541,11 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
               </div>
 
               <h1 className="font-display text-3xl sm:text-5xl font-extrabold text-[#3B2322] mb-2 text-balance">
-                {recipe.name}
+                {translatedRecipe?.name ?? recipe.name}
               </h1>
-              <p className="text-base text-[#5D3F3D] mb-6">{recipe.tagline}</p>
+              <p className="text-base text-[#5D3F3D] mb-6">
+                {translatedRecipe?.tagline ?? recipe.tagline}
+              </p>
 
               <div className="flex flex-wrap justify-center gap-3 mb-7">
                 {recipe.requiredIngredients.map((id) => {
@@ -519,7 +557,7 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
                     >
                       <IngredientIllustration id={id} className="w-8 h-8" />
                       <span className="text-sm font-extrabold text-[#3B2322]">
-                        {ing?.name ?? id}
+                        {translateIngredient(id, ing?.name ?? id)}
                       </span>
                     </div>
                   );
@@ -536,6 +574,15 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
         {/* PHASE 2: ACTIVE COOKING COUNTERTOP */}
         {roomState.phase === 'COOKING' && recipe && (
           <>
+            <KitchenBuddyToast
+              enabled={hintsEnabled}
+              recipe={recipe}
+              me={me}
+              activeDisaster={disaster}
+              disasterEnded={roomState.disasterEnded}
+              secondsLeft={secondsLeft}
+            />
+
             {/* Synchronized Kitchen Disaster Announcement + Interactive Challenge */}
             {disaster && (
               <div
@@ -566,7 +613,7 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
                           }`}
                         />
                         <h2 className="font-display text-lg sm:text-xl font-extrabold text-[#3B2322]">
-                          {disaster.title}
+                          {translatedDisaster?.title ?? disaster.title}
                         </h2>
                         {!roomState.disasterEnded && disasterSecondsLeft > 0 && (
                           <span className="px-2.5 py-0.5 rounded-lg bg-[#FFF3B0] border border-[#3B2322] font-mono-tabular font-extrabold text-xs text-[#3B2322]">
@@ -577,7 +624,7 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
                       <p className="text-xs sm:text-sm font-semibold text-[#5D3F3D] mt-0.5">
                         {me?.disasterFeedback
                           ? me.disasterFeedback
-                          : disaster.subtitle}
+                          : translatedDisaster?.subtitle ?? disaster.subtitle}
                       </p>
                       {me?.disasterOutcome === 'pending' &&
                         lastDisasterBanner?.knockedIngredientId &&
@@ -794,12 +841,14 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#D97706]">
-                          {recipe.category} · {difficultyLabel}
+                          {translatedRecipe?.category ?? recipe.category} · {difficultyLabel}
                         </p>
                         <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#3B2322] leading-tight">
-                          {recipe.name}
+                          {translatedRecipe?.name ?? recipe.name}
                         </h2>
-                        <p className="text-xs text-[#765855] line-clamp-2">{recipe.tagline}</p>
+                        <p className="text-xs text-[#765855] line-clamp-2">
+                          {translatedRecipe?.tagline ?? recipe.tagline}
+                        </p>
                       </div>
                     </div>
 
@@ -988,21 +1037,23 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
                                     : 'bg-white border-[#3B2322]/30 text-[#3B2322] hover:border-[#3B2322]'
                               }`}
                             >
-                              <div className="flex items-center gap-1">
-                                {completed ? (
-                                  <Check className="w-3 h-3" />
-                                ) : (
-                                  ACTION_ICONS[act.id]
-                                )}
-                                <span>{act.label}</span>
-                              </div>
-                              <span className="text-[9px] opacity-85">
-                                {completed ? `+${completed.points} pts` : 'Ready'}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                                <div className="flex items-center gap-1">
+                                  {completed ? (
+                                    <Check className="w-3 h-3" />
+                                  ) : (
+                                    ACTION_ICONS[act.id]
+                                  )}
+                                  <span>
+                                    {translateCookingAction(act.id, act.label, act.shortHint).label}
+                                  </span>
+                                </div>
+                                <span className="text-[9px] opacity-85">
+                                  {completed ? `+${completed.points} pts` : 'Ready'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
 
                       {/* Active Cooking Challenge Stage */}
                       {!me || me.bowl.length === 0 ? (
@@ -1188,12 +1239,29 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
                                 onSelectIngredient(item.id);
                               }
                             }}
-                            className={`rounded-2xl p-2.5 border-2 flex flex-col items-center text-center transition-all duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-95 select-none ${wobbleClass} ${
+                            className={`relative min-h-[76px] rounded-2xl p-2.5 border-2 flex flex-col items-center text-center transition-all duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-95 select-none ${wobbleClass} ${
                               inBowl
                                 ? 'border-[#159A73] bg-[#CFF5E7] shadow-[0_3px_0_#159A73]'
                                 : 'border-[#3B2322]/25 hover:border-[#3B2322] bg-[#FFFDF9] shadow-[0_2px_0_rgba(59,35,34,0.12)]'
                             }`}
                           >
+                            {colorBlindMode &&
+                              !roomState.gameConfig.mysteryIngredients &&
+                              (recipe.requiredIngredients.includes(item.id) ? (
+                                <span
+                                  aria-label="Required ingredient"
+                                  className="absolute top-1 right-1 px-1 rounded bg-[#CFF5E7] border border-[#159A73] text-[9px] font-black text-[#0E6B4F]"
+                                >
+                                  ✓
+                                </span>
+                              ) : recipe.bonusIngredient === item.id ? (
+                                <span
+                                  aria-label="Bonus garnish"
+                                  className="absolute top-1 right-1 px-1 rounded bg-[#EAE0FF] border border-[#7C4DFF] text-[9px] font-black text-[#5B21B6]"
+                                >
+                                  ★
+                                </span>
+                              ) : null)}
                             <div
                               className="w-11 h-11 rounded-2xl border border-[#3B2322]/15 flex items-center justify-center mb-1.5 transition-transform duration-300 pointer-events-none"
                               style={{ backgroundColor: item.cardBgHex }}
@@ -1201,7 +1269,7 @@ export const GameplayPage: React.FC<GameplayPageProps> = ({
                               <IngredientIllustration id={item.id} className="w-8 h-8" />
                             </div>
                             <span className="font-display font-extrabold text-xs text-[#3B2322] leading-tight pointer-events-none">
-                              {item.name}
+                              {translateIngredient(item.id, item.name)}
                             </span>
                             <span className="text-[10px] font-bold text-[#765855] mt-0.5 pointer-events-none">
                               {inBowl ? 'On Counter' : 'Tap / Drag'}

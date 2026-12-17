@@ -1,7 +1,9 @@
 import type {
+  AchievementDefinition,
   ChefCharacter,
   ChefEmoteId,
   ChefEmoteMeta,
+  ChefLevelMeta,
   CookingActionMeta,
   CosmeticCategory,
   CosmeticItem,
@@ -11,8 +13,17 @@ import type {
   Ingredient,
   KitchenDisaster,
   LobbyChatPreset,
+  MissionDefinition,
   Recipe,
   RecipeCategory,
+  RoomGameConfig,
+  SeasonalEventId,
+  SeasonalEventMeta,
+  SpecialGameModeId,
+  SpecialGameModeMeta,
+  SpectatorReactionId,
+  SpectatorReactionMeta,
+  StreakMilestoneDefinition,
 } from './types.ts';
 
 export const TOTAL_ROUNDS = 5;
@@ -590,6 +601,214 @@ export const RECIPES: Recipe[] = [
   },
 ];
 
+export const SEASONAL_RECIPES: Recipe[] = [
+  // HALLOWEEN KITCHEN
+  {
+    id: 'pumpkin_spook_soup',
+    name: 'Spooky Pumpkin Soup',
+    tagline: 'Velvety cauldron soup with a toasted garlic float!',
+    category: 'Main Dishes',
+    cuisineTag: 'Halloween Kitchen',
+    difficulty: 2,
+    steps: ['Simmer roasted veggies in butter.', 'Blend with cream and spice.', 'Float crunchy garlic croutons.'],
+    requiredIngredients: ['tomato', 'butter', 'fresh_cream', 'garlic'],
+    bonusIngredient: 'oregano',
+    decoyTrap: 'sprinkles',
+    seasonalEventId: 'halloween_kitchen',
+  },
+  {
+    id: 'monster_cupcakes',
+    name: 'Monster Cupcakes',
+    tagline: 'Spooky green-frosted treats topped with candy eyeballs!',
+    category: 'Sweet Treats',
+    cuisineTag: 'Halloween Kitchen',
+    difficulty: 2,
+    steps: ['Whisk flour, sugar, and chocolate.', 'Bake tall cupcake domes.', 'Pipe sprinkles & sweet berry glaze.'],
+    requiredIngredients: ['flour', 'sugar', 'chocolate_syrup', 'sprinkles'],
+    bonusIngredient: 'strawberry',
+    decoyTrap: 'garlic',
+    seasonalEventId: 'halloween_kitchen',
+  },
+  {
+    id: 'ghost_cookies',
+    name: 'Ghost Sugar Cookies',
+    tagline: 'Boo! Crisp sugar cookies dipped in vanilla icing!',
+    category: 'Desserts',
+    cuisineTag: 'Halloween Kitchen',
+    difficulty: 1,
+    steps: ['Cream butter, egg, and sugar.', 'Cut friendly ghost silhouettes.', 'Frost with vanilla ice cream sheen.'],
+    requiredIngredients: ['flour', 'butter', 'sugar', 'eggs'],
+    bonusIngredient: 'vanilla_ice_cream',
+    decoyTrap: 'spices',
+    seasonalEventId: 'halloween_kitchen',
+  },
+  // WINTER FESTIVAL
+  {
+    id: 'cozy_hot_chocolate',
+    name: 'Cozy Hot Chocolate',
+    tagline: 'Steaming cocoa mug crowned with whipped cream!',
+    category: 'Drinks',
+    cuisineTag: 'Winter Festival',
+    difficulty: 1,
+    steps: ['Steam fresh milk in the pot.', 'Melt dark chocolate & sugar.', 'Crown with snowy whipped cream.'],
+    requiredIngredients: ['milk', 'chocolate_syrup', 'sugar', 'whipped_cream'],
+    bonusIngredient: 'sprinkles',
+    decoyTrap: 'garlic',
+    seasonalEventId: 'winter_festival',
+  },
+  {
+    id: 'gingerbread_cookies',
+    name: 'Gingerbread Cookies',
+    tagline: 'Warm spiced holiday cookies baked golden crisp!',
+    category: 'Desserts',
+    cuisineTag: 'Winter Festival',
+    difficulty: 2,
+    steps: ['Fold spice mix into flour & honey.', 'Roll dough and bake.', 'Decorate with bright frosting.'],
+    requiredIngredients: ['flour', 'butter', 'spices', 'honey'],
+    bonusIngredient: 'sugar',
+    decoyTrap: 'onion',
+    seasonalEventId: 'winter_festival',
+  },
+  {
+    id: 'snowman_pancakes',
+    name: 'Snowman Pancakes',
+    tagline: 'Fluffy stacked winter pancakes with maple drizzle!',
+    category: 'Desserts',
+    cuisineTag: 'Winter Festival',
+    difficulty: 2,
+    steps: ['Whisk flour, milk, and egg batter.', 'Griddle 3 snowy pancake tiers.', 'Drizzle warm maple butter.'],
+    requiredIngredients: ['flour', 'milk', 'eggs', 'maple_syrup'],
+    bonusIngredient: 'strawberry',
+    decoyTrap: 'soy_sauce',
+    seasonalEventId: 'winter_festival',
+  },
+  // VALENTINE'S KITCHEN
+  {
+    id: 'heart_cookies',
+    name: 'Heart Sugar Cookies',
+    tagline: 'Ruby strawberry glaze baked with extra kitchen love!',
+    category: 'Desserts',
+    cuisineTag: "Valentine's Kitchen",
+    difficulty: 1,
+    steps: ['Mix butter, flour, and sugar.', 'Stamp sweet heart cookies.', 'Gloss with crushed strawberry icing.'],
+    requiredIngredients: ['flour', 'butter', 'sugar', 'strawberry'],
+    bonusIngredient: 'sprinkles',
+    decoyTrap: 'garlic',
+    seasonalEventId: 'valentines_kitchen',
+  },
+  {
+    id: 'strawberry_love_parfait',
+    name: 'Strawberry Love Parfait',
+    tagline: 'Layered berries, sweet cream, and chocolate drizzle!',
+    category: 'Sweet Treats',
+    cuisineTag: "Valentine's Kitchen",
+    difficulty: 2,
+    steps: ['Whip cream and vanilla ice cream.', 'Fold in ripe strawberries.', 'Finish with cocoa ribbons.'],
+    requiredIngredients: ['strawberry', 'fresh_cream', 'sugar', 'chocolate_syrup'],
+    bonusIngredient: 'honey',
+    decoyTrap: 'onion',
+    seasonalEventId: 'valentines_kitchen',
+  },
+  {
+    id: 'pink_love_smoothie',
+    name: 'Pink Berry Smoothie',
+    tagline: 'Blended strawberry milk swirled with yogurt!',
+    category: 'Drinks',
+    cuisineTag: "Valentine's Kitchen",
+    difficulty: 1,
+    steps: ['Toss fresh berries and yogurt.', 'Pour chilled milk & honey.', 'Blend silky pink perfection.'],
+    requiredIngredients: ['strawberry', 'yogurt', 'milk', 'honey'],
+    bonusIngredient: 'vanilla_ice_cream',
+    decoyTrap: 'spices',
+    seasonalEventId: 'valentines_kitchen',
+  },
+  // SUMMER PARTY
+  {
+    id: 'sunny_mango_smoothie',
+    name: 'Sunny Mango Smoothie',
+    tagline: 'Tropical chilled mango blended with sweet yogurt!',
+    category: 'Drinks',
+    cuisineTag: 'Summer Party',
+    difficulty: 1,
+    steps: ['Dice juicy golden mango.', 'Add creamy yogurt & milk.', 'Blend bright sunshine!'],
+    requiredIngredients: ['mango', 'yogurt', 'milk', 'sugar'],
+    bonusIngredient: 'mint',
+    decoyTrap: 'garlic',
+    seasonalEventId: 'summer_party',
+  },
+  {
+    id: 'fruit_popsicles',
+    name: 'Beach Fruit Popsicles',
+    tagline: 'Icy berry-mango pops stamped for sunny boardwalks!',
+    category: 'Sweet Treats',
+    cuisineTag: 'Summer Party',
+    difficulty: 1,
+    steps: ['Mash mango, strawberry & lemon.', 'Swirl sweet honey juice.', 'Freeze solid on beech sticks.'],
+    requiredIngredients: ['mango', 'strawberry', 'lemon', 'honey'],
+    bonusIngredient: 'mint',
+    decoyTrap: 'soy_sauce',
+    seasonalEventId: 'summer_party',
+  },
+  {
+    id: 'boardwalk_sundae',
+    name: 'Beach Sundae Cup',
+    tagline: 'Double vanilla scoops with berry & fudge waves!',
+    category: 'Desserts',
+    cuisineTag: 'Summer Party',
+    difficulty: 2,
+    steps: ['Scoop chilled vanilla ice cream.', 'Ladle rich chocolate syrup.', 'Scatter colorful sparkles.'],
+    requiredIngredients: ['vanilla_ice_cream', 'chocolate_syrup', 'strawberry', 'sprinkles'],
+    bonusIngredient: 'fresh_cream',
+    decoyTrap: 'garlic',
+    seasonalEventId: 'summer_party',
+  },
+  // BIRTHDAY CELEBRATION
+  {
+    id: 'confetti_birthday_cake',
+    name: 'Confetti Birthday Cake',
+    tagline: 'Three fluffy tiers bursting with rainbow sprinkles!',
+    category: 'Desserts',
+    cuisineTag: 'Birthday Celebration',
+    difficulty: 3,
+    steps: ['Cream butter, sugar, eggs & flour.', 'Bake tall celebration sponges.', 'Coat in frosting & confetti sprinkles.'],
+    requiredIngredients: ['flour', 'eggs', 'sugar', 'sprinkles'],
+    bonusIngredient: 'strawberry',
+    decoyTrap: 'spices',
+    seasonalEventId: 'birthday_celebration',
+  },
+  {
+    id: 'party_berry_shake',
+    name: 'Party Confetti Shake',
+    tagline: 'Frosty birthday milkshake topped with sprinkles!',
+    category: 'Drinks',
+    cuisineTag: 'Birthday Celebration',
+    difficulty: 1,
+    steps: ['Blend ice cream, milk & cream.', 'Swirl strawberry confetti.', 'Top with party sprinkles!'],
+    requiredIngredients: ['vanilla_ice_cream', 'milk', 'fresh_cream', 'sprinkles'],
+    bonusIngredient: 'chocolate_syrup',
+    decoyTrap: 'onion',
+    seasonalEventId: 'birthday_celebration',
+  },
+  {
+    id: 'candle_cupcake_tower',
+    name: 'Party Cupcake Tower',
+    tagline: 'Chocolate-dipped cupcakes baked for the big countdown!',
+    category: 'Sweet Treats',
+    cuisineTag: 'Birthday Celebration',
+    difficulty: 2,
+    steps: ['Mix butter, flour, and sugar.', 'Swirl fudge and sprinkles.', 'Crown with fresh berry stars!'],
+    requiredIngredients: ['flour', 'butter', 'chocolate_syrup', 'sprinkles'],
+    bonusIngredient: 'honey',
+    decoyTrap: 'garlic',
+    seasonalEventId: 'birthday_celebration',
+  },
+];
+
+export const ALL_RECIPES: Recipe[] = [...RECIPES, ...SEASONAL_RECIPES];
+export const RECIPE_MAP: Record<string, Recipe> = Object.fromEntries(
+  ALL_RECIPES.map((r) => [r.id, r])
+);
+
 export const KITCHEN_DISASTERS: KitchenDisaster[] = [
   {
     id: 'STOVE_FIRE',
@@ -953,6 +1172,77 @@ export const COSMETIC_ITEMS: CosmeticItem[] = [
       requirementLabel: 'Complete 1 full 5-round match',
     },
   },
+
+  // CHALLENGE / TUTORIAL / SEASONAL UNLOCKABLES (Strictly Cosmetic!)
+  {
+    id: 'star_toque',
+    name: 'Starlight Toque',
+    category: 'hat',
+    rarity: 'epic',
+    description: 'Golden star-crested chef hat for dedicated streak & challenge masters.',
+    previewHex: '#FFF3B0',
+    unlock: {
+      type: 'milestone',
+      requirementLabel: 'Reach a 7-Day Streak or claim a milestone reward',
+    },
+  },
+  {
+    id: 'beginner_apron',
+    name: 'Kitchen Buddy Apron',
+    category: 'apron',
+    rarity: 'rare',
+    description: 'Sunny mint training apron awarded for graduating from Kitchen Buddy Tutorial!',
+    previewHex: '#CFF5E7',
+    unlock: {
+      type: 'milestone',
+      requirementLabel: 'Complete the Interactive Kitchen Tutorial',
+    },
+  },
+  {
+    id: 'pumpkin_hat',
+    name: 'Pumpkin Beanie',
+    category: 'hat',
+    rarity: 'epic',
+    description: 'Limited Halloween Kitchen cozy pumpkin cap — zero spooks, pure flavor!',
+    previewHex: '#FED7AA',
+    unlock: { type: 'coins', cost: 140 },
+  },
+  {
+    id: 'festive_scarf',
+    name: 'Snowflake Scarf',
+    category: 'accessory',
+    rarity: 'epic',
+    description: 'Limited Winter Festival knit scarf sprinkled with icy stars.',
+    previewHex: '#DBEAFE',
+    unlock: { type: 'coins', cost: 130 },
+  },
+  {
+    id: 'heart_shades',
+    name: 'Heart Shades',
+    category: 'accessory',
+    rarity: 'epic',
+    description: "Limited Valentine's Kitchen rosy heart-framed glasses.",
+    previewHex: '#FFD6E0',
+    unlock: { type: 'coins', cost: 135 },
+  },
+  {
+    id: 'sun_visor',
+    name: 'Beach Sun Visor',
+    category: 'hat',
+    rarity: 'rare',
+    description: 'Limited Summer Party tropical pastel sun visor.',
+    previewHex: '#FEF08A',
+    unlock: { type: 'coins', cost: 115 },
+  },
+  {
+    id: 'party_cone_hat',
+    name: 'Party Confetti Cap',
+    category: 'hat',
+    rarity: 'epic',
+    description: 'Limited Birthday Celebration cone hat with confetti stripes!',
+    previewHex: '#EAE0FF',
+    unlock: { type: 'coins', cost: 145 },
+  },
 ];
 
 export const COSMETIC_MAP: Record<string, CosmeticItem> = Object.fromEntries(
@@ -971,6 +1261,12 @@ export const CHEF_EMOTES: ChefEmoteMeta[] = [
   { id: 'shocked', label: 'Shocked', bubbleText: '😱 Whaaat?!', accentHex: '#DC2626', bgHex: '#FFE4E6' },
   { id: 'facepalm', label: 'Facepalm', bubbleText: '🤦 Oops...', accentHex: '#92400E', bgHex: '#FDE68A' },
   { id: 'heart', label: 'Heart', bubbleText: '💖 Yum!', accentHex: '#FF4D7D', bgHex: '#FFD6E0' },
+  { id: 'kitchen_buddy', label: 'Buddy High-5', bubbleText: '🥄 Yes, Chef!', accentHex: '#159A73', bgHex: '#CFF5E7' },
+  { id: 'boo_ghost', label: 'Spooky Boo', bubbleText: '👻 Boo-licious!', accentHex: '#EA580C', bgHex: '#FFEDD5' },
+  { id: 'snow_sparkles', label: 'Frosty Cheer', bubbleText: '❄️ Stay Cozy!', accentHex: '#0284C7', bgHex: '#E0F2FE' },
+  { id: 'love_letter', label: 'Sweet Note', bubbleText: '💌 Baked w/ Love!', accentHex: '#E11D48', bgHex: '#FFE4E6' },
+  { id: 'beach_vibes', label: 'Sunny Flip', bubbleText: '🌴 Chill Prep!', accentHex: '#D97706', bgHex: '#FEF3C7' },
+  { id: 'party_popper', label: 'Confetti Pop', bubbleText: '🎉 Happy Bake!', accentHex: '#7C4DFF', bgHex: '#EAE0FF' },
 ];
 
 export const CHEF_EMOTE_MAP: Record<ChefEmoteId, ChefEmoteMeta> = Object.fromEntries(
@@ -982,50 +1278,629 @@ export const LOBBY_CHAT_COOLDOWN_MS = 1200;
 export const LOBBY_CHAT_BUBBLE_MS = 3400;
 
 export const LOBBY_CHAT_PRESETS: LobbyChatPreset[] = [
-  {
-    id: 'lets_cook',
-    text: "Let's cook!",
-    emoji: '🍳',
-    accentHex: '#D97706',
-    bgHex: '#FFF3B0',
-  },
-  {
-    id: 'im_hungry',
-    text: "I'm hungry!",
-    emoji: '😋',
-    accentHex: '#FF4D7D',
-    bgHex: '#FFD6E0',
-  },
-  {
-    id: 'ready_chef',
-    text: 'Ready, chef!',
-    emoji: '🫡',
-    accentHex: '#159A73',
-    bgHex: '#CFF5E7',
-  },
-  {
-    id: 'my_kitchen',
-    text: 'This kitchen is mine!',
-    emoji: '👑',
-    accentHex: '#7C4DFF',
-    bgHex: '#EAE0FF',
-  },
-  {
-    id: 'dont_burn',
-    text: "Please don't burn the food!",
-    emoji: '🔥',
-    accentHex: '#EA580C',
-    bgHex: '#FFE5D4',
-  },
-  {
-    id: 'where_pizza',
-    text: 'Where is my pizza?',
-    emoji: '🍕',
-    accentHex: '#0284C7',
-    bgHex: '#E0F2FE',
-  },
+  { id: 'lets_cook', text: "Let's cook!", emoji: '🍳', accentHex: '#D97706', bgHex: '#FFF3B0' },
+  { id: 'im_hungry', text: "I'm hungry!", emoji: '😋', accentHex: '#FF4D7D', bgHex: '#FFD6E0' },
+  { id: 'ready_chef', text: 'Ready, chef!', emoji: '🫡', accentHex: '#159A73', bgHex: '#CFF5E7' },
+  { id: 'my_kitchen', text: 'This kitchen is mine!', emoji: '👑', accentHex: '#7C4DFF', bgHex: '#EAE0FF' },
+  { id: 'dont_burn', text: "Please don't burn the food!", emoji: '🔥', accentHex: '#EA580C', bgHex: '#FFE5D4' },
+  { id: 'where_pizza', text: 'Where is my pizza?', emoji: '🍕', accentHex: '#0284C7', bgHex: '#E0F2FE' },
 ];
 
 export const LOBBY_CHAT_PRESET_MAP: Record<string, LobbyChatPreset> = Object.fromEntries(
   LOBBY_CHAT_PRESETS.map((p) => [p.id, p])
 );
+
+// =========================================================================
+// SPECTATORS
+// =========================================================================
+export const MAX_SPECTATORS_PER_ROOM = 8;
+export const SPECTATOR_REACTION_COOLDOWN_MS = 1200;
+export const SPECTATOR_REACTION_DISPLAY_MS = 3200;
+
+export const SPECTATOR_REACTIONS: SpectatorReactionMeta[] = [
+  { id: 'lets_go', text: "Let's go!", emoji: '🔥', accentHex: '#EA580C', bgHex: '#FFE5D4' },
+  { id: 'amazing', text: 'Amazing!', emoji: '🌟', accentHex: '#D97706', bgHex: '#FFF3B0' },
+  { id: 'oh_no', text: 'Oh no!', emoji: '😱', accentHex: '#DC2626', bgHex: '#FFE4E6' },
+  { id: 'that_was_close', text: 'That was close!', emoji: '😅', accentHex: '#0284C7', bgHex: '#E0F2FE' },
+  { id: 'chef_of_the_day', text: 'Chef of the day!', emoji: '👑', accentHex: '#7C4DFF', bgHex: '#EAE0FF' },
+];
+
+export const SPECTATOR_REACTION_MAP: Record<SpectatorReactionId, SpectatorReactionMeta> =
+  Object.fromEntries(SPECTATOR_REACTIONS.map((r) => [r.id, r])) as Record<
+    SpectatorReactionId,
+    SpectatorReactionMeta
+  >;
+
+// =========================================================================
+// DAILY CHALLENGES, WEEKLY CHALLENGES, ACHIEVEMENTS & STREAKS
+// =========================================================================
+export const DAILY_CHALLENGE_POOL: MissionDefinition[] = [
+  {
+    id: 'daily_matches_2',
+    scope: 'daily',
+    title: 'Double Shift',
+    description: 'Complete 2 full cooking matches today.',
+    metric: 'matches_completed',
+    target: 2,
+    rewardCoins: 45,
+    iconName: 'Flame',
+  },
+  {
+    id: 'daily_recipes_5',
+    scope: 'daily',
+    title: 'Five-Star Prep',
+    description: 'Serve 5 exact recipes accurately across your shifts.',
+    metric: 'recipes_completed',
+    target: 5,
+    rewardCoins: 50,
+    iconName: 'Utensils',
+  },
+  {
+    id: 'daily_disasters_3',
+    scope: 'daily',
+    title: 'Calm Under Pressure',
+    description: 'Survive 3 kitchen disasters without panicking.',
+    metric: 'disasters_survived',
+    target: 3,
+    rewardCoins: 40,
+    iconName: 'ShieldCheck',
+  },
+  {
+    id: 'daily_no_miss',
+    scope: 'daily',
+    title: 'Spotless Apron',
+    description: 'Complete a match without tossing a wrong ingredient or decoy.',
+    metric: 'no_miss_match',
+    target: 1,
+    rewardCoins: 60,
+    iconName: 'Sparkles',
+  },
+  {
+    id: 'daily_fast_chef',
+    scope: 'daily',
+    title: 'Turbo Service',
+    description: 'Ring the service bell with 15+ seconds remaining.',
+    metric: 'fast_recipe_under_15s',
+    target: 1,
+    rewardCoins: 40,
+    iconName: 'Zap',
+  },
+  {
+    id: 'daily_bonus_garnish',
+    scope: 'daily',
+    title: 'Secret Garnish',
+    description: 'Include the recipe bonus ingredient 3 times.',
+    metric: 'bonus_ingredients_total',
+    target: 3,
+    rewardCoins: 45,
+    iconName: 'Star',
+  },
+];
+
+export const WEEKLY_CHALLENGES: MissionDefinition[] = [
+  {
+    id: 'weekly_matches_10',
+    scope: 'weekly',
+    title: 'Bistro Regular',
+    description: 'Complete 10 full cooking matches this week.',
+    metric: 'matches_completed',
+    target: 10,
+    rewardCoins: 140,
+    iconName: 'Calendar',
+  },
+  {
+    id: 'weekly_recipes_25',
+    scope: 'weekly',
+    title: 'Line Cook Marathon',
+    description: 'Successfully complete 25 exact recipes this week.',
+    metric: 'recipes_completed',
+    target: 25,
+    rewardCoins: 160,
+    iconName: 'Utensils',
+  },
+  {
+    id: 'weekly_disasters_15',
+    scope: 'weekly',
+    title: 'Disaster Whisperer',
+    description: 'Survive 15 synchronized kitchen disasters this week.',
+    metric: 'disasters_survived',
+    target: 15,
+    rewardCoins: 150,
+    iconName: 'Flame',
+  },
+  {
+    id: 'weekly_wins_3',
+    scope: 'weekly',
+    title: 'Head Chef Trophy',
+    description: 'Win 1st place in 3 multiplayer matches this week.',
+    metric: 'matches_won',
+    target: 3,
+    rewardCoins: 180,
+    rewardCosmeticId: 'star_toque',
+    iconName: 'Trophy',
+  },
+  {
+    id: 'weekly_perfect_5',
+    scope: 'weekly',
+    title: 'Michelin Garnisher',
+    description: 'Include bonus garnishes in 8 recipes this week.',
+    metric: 'bonus_ingredients_total',
+    target: 8,
+    rewardCoins: 130,
+    iconName: 'Award',
+  },
+];
+
+export const ACHIEVEMENT_DEFINITIONS: AchievementDefinition[] = [
+  {
+    id: 'first_match',
+    title: 'First Kitchen Shift',
+    description: 'Finish your very first 3-player Kitchen Panic match.',
+    requirementLabel: 'Complete 1 full match',
+    category: 'progress',
+    iconName: 'Sparkles',
+    accentHex: '#159A73',
+    bgHex: '#CFF5E7',
+    rewardCoins: 25,
+    rewardCosmeticId: 'silly',
+  },
+  {
+    id: 'tutorial_graduate',
+    title: 'Kitchen Buddy Graduate',
+    description: 'Master cooking basics inside the interactive Kitchen Buddy tutorial.',
+    requirementLabel: 'Complete all tutorial steps',
+    category: 'progress',
+    iconName: 'GraduationCap',
+    accentHex: '#159A73',
+    bgHex: '#CFF5E7',
+    rewardCoins: 35,
+    rewardCosmeticId: 'beginner_apron',
+  },
+  {
+    id: 'disaster_tamer',
+    title: 'Chaos Tamer',
+    description: 'Tame 3 disasters inside a single chaotic match.',
+    requirementLabel: 'Survive 3 disasters in 1 match',
+    category: 'chaos',
+    iconName: 'Flame',
+    accentHex: '#EA580C',
+    bgHex: '#FFE5D4',
+    rewardCoins: 40,
+    rewardCosmeticId: 'flower_crown',
+  },
+  {
+    id: 'award_winner',
+    title: 'Ribbon Collector',
+    description: 'Take home at least one playful end-of-match chef award.',
+    requirementLabel: 'Earn any match award',
+    category: 'multiplayer',
+    iconName: 'Award',
+    accentHex: '#7C4DFF',
+    bgHex: '#EAE0FF',
+    rewardCoins: 35,
+    rewardCosmeticId: 'rainbow_apron',
+  },
+  {
+    id: 'supreme_champion',
+    title: 'Supreme Head Chef',
+    description: 'Outcook both rivals and claim #1 on the podium!',
+    requirementLabel: 'Win 1st place in a match',
+    category: 'multiplayer',
+    iconName: 'Crown',
+    accentHex: '#D97706',
+    bgHex: '#FFF3B0',
+    rewardCoins: 60,
+    rewardCosmeticId: 'bear_hood',
+  },
+  {
+    id: 'perfection_chef',
+    title: 'Michelin Star Prep',
+    description: 'Cook 15 exact recipes across your career without missing.',
+    requirementLabel: 'Serve 15 exact recipes',
+    category: 'cooking',
+    iconName: 'Utensils',
+    accentHex: '#FF4D7D',
+    bgHex: '#FFD6E0',
+    rewardCoins: 55,
+  },
+  {
+    id: 'speed_chef',
+    title: 'Lightning Whisk',
+    description: 'Submit 5 dishes with 15+ seconds left on the round clock.',
+    requirementLabel: '5 fast submits (>=15s left)',
+    category: 'cooking',
+    iconName: 'Zap',
+    accentHex: '#0284C7',
+    bgHex: '#E0F2FE',
+    rewardCoins: 45,
+  },
+  {
+    id: 'party_host',
+    title: 'Friendly Bistro Host',
+    description: 'Cook alongside 4 different fellow chefs in multiplayer rooms.',
+    requirementLabel: 'Play with 4 unique teammates',
+    category: 'multiplayer',
+    iconName: 'Users',
+    accentHex: '#7C4DFF',
+    bgHex: '#EAE0FF',
+    rewardCoins: 50,
+  },
+  {
+    id: 'chaos_survivor_25',
+    title: 'Unstoppable Sous Chef',
+    description: 'Outsmart 25 kitchen disasters across your cooking career.',
+    requirementLabel: 'Survive 25 disasters total',
+    category: 'chaos',
+    iconName: 'ShieldCheck',
+    accentHex: '#E11D48',
+    bgHex: '#FFE4E6',
+    rewardCoins: 75,
+  },
+  {
+    id: 'seasonal_celebrator',
+    title: 'Festival Chef',
+    description: 'Serve 3 festive dishes during any limited-time seasonal event.',
+    requirementLabel: 'Serve 3 seasonal event recipes',
+    category: 'progress',
+    iconName: 'PartyPopper',
+    accentHex: '#D97706',
+    bgHex: '#FEF3C7',
+    rewardCoins: 50,
+  },
+];
+
+export const ACHIEVEMENT_MAP: Record<string, AchievementDefinition> = Object.fromEntries(
+  ACHIEVEMENT_DEFINITIONS.map((a) => [a.id, a])
+);
+
+export const STREAK_MILESTONES: StreakMilestoneDefinition[] = [
+  { days: 3, title: '3-Day Kitchen Spark', rewardCoins: 45 },
+  { days: 7, title: '7-Day Master Chef Streak', rewardCoins: 100, rewardCosmeticId: 'star_toque' },
+  { days: 14, title: '14-Day Bistro Legend', rewardCoins: 200 },
+];
+
+// =========================================================================
+// PLAYER LEVELS (Zero Gameplay Advantage)
+// =========================================================================
+export const CHEF_LEVEL_TIERS: ChefLevelMeta[] = [
+  { level: 1, title: 'Beginner Chef', minXp: 0, accentHex: '#64748B', badgeBgHex: '#F1F5F9' },
+  { level: 2, title: 'Junior Chef', minXp: 150, accentHex: '#159A73', badgeBgHex: '#CFF5E7' },
+  { level: 3, title: 'Skilled Cook', minXp: 400, accentHex: '#0284C7', badgeBgHex: '#E0F2FE' },
+  { level: 4, title: 'Kitchen Expert', minXp: 800, accentHex: '#7C4DFF', badgeBgHex: '#EAE0FF' },
+  { level: 5, title: 'Master Chef', minXp: 1400, accentHex: '#D97706', badgeBgHex: '#FFF3B0' },
+  { level: 6, title: 'Legendary Chef', minXp: 2300, accentHex: '#FF4D7D', badgeBgHex: '#FFD6E0' },
+];
+
+export function computeChefLevelFromXp(xp: number): {
+  level: number;
+  title: ChefLevelMeta['title'];
+  nextLevelXp: number | null;
+  meta: ChefLevelMeta;
+} {
+  let current = CHEF_LEVEL_TIERS[0];
+  let next: ChefLevelMeta | null = CHEF_LEVEL_TIERS[1] ?? null;
+  for (let i = 0; i < CHEF_LEVEL_TIERS.length; i++) {
+    if (xp >= CHEF_LEVEL_TIERS[i].minXp) {
+      current = CHEF_LEVEL_TIERS[i];
+      next = CHEF_LEVEL_TIERS[i + 1] ?? null;
+    }
+  }
+  return {
+    level: current.level,
+    title: current.title,
+    nextLevelXp: next ? next.minXp : null,
+    meta: current,
+  };
+}
+
+// =========================================================================
+// SEASONAL EVENTS & SPECIAL GAME MODES
+// =========================================================================
+export const SEASONAL_EVENTS: SeasonalEventMeta[] = [
+  {
+    id: 'winter_festival',
+    name: 'Winter Festival Kitchen',
+    subtitle: 'Cozy cocoa, gingerbread spice & frosted chef fashion!',
+    badgeEmoji: '❄️',
+    accentHex: '#0284C7',
+    bgHex: '#E0F2FE',
+    bannerBgHex: '#BAE6FD',
+    patternClass: 'bg-seasonal-winter',
+    recipeIds: ['cozy_hot_chocolate', 'gingerbread_cookies', 'snowman_pancakes'],
+    cosmeticIds: ['festive_scarf'],
+    emoteId: 'snow_sparkles',
+    achievementId: 'seasonal_celebrator',
+    startMonthDay: '12-01',
+    endMonthDay: '01-15',
+    decorTagline: 'Frosty Bistro Lights & Cinnamon Steam!',
+  },
+  {
+    id: 'valentines_kitchen',
+    name: "Valentine's Kitchen",
+    subtitle: 'Bake sweet heart cookies, pink smoothies & berry parfaits!',
+    badgeEmoji: '💝',
+    accentHex: '#E11D48',
+    bgHex: '#FFE4E6',
+    bannerBgHex: '#FFD6E0',
+    patternClass: 'bg-seasonal-valentine',
+    recipeIds: ['heart_cookies', 'strawberry_love_parfait', 'pink_love_smoothie'],
+    cosmeticIds: ['heart_shades'],
+    emoteId: 'love_letter',
+    achievementId: 'seasonal_celebrator',
+    startMonthDay: '02-01',
+    endMonthDay: '02-20',
+    decorTagline: 'Candy Hearts & Rosewater Whisking!',
+  },
+  {
+    id: 'summer_party',
+    name: 'Summer Beach Kitchen',
+    subtitle: 'Chill mango smoothies, fruity popsicles & boardwalk sundaes!',
+    badgeEmoji: '🌴',
+    accentHex: '#D97706',
+    bgHex: '#FEF3C7',
+    bannerBgHex: '#FDE68A',
+    patternClass: 'bg-seasonal-summer',
+    recipeIds: ['sunny_mango_smoothie', 'fruit_popsicles', 'boardwalk_sundae'],
+    cosmeticIds: ['sun_visor'],
+    emoteId: 'beach_vibes',
+    achievementId: 'seasonal_celebrator',
+    startMonthDay: '06-15',
+    endMonthDay: '08-31',
+    decorTagline: 'Sunny Boardwalk Umbrellas & Mango Breeze!',
+  },
+  {
+    id: 'halloween_kitchen',
+    name: 'Halloween Spook Kitchen',
+    subtitle: 'Friendly ghost cookies, spooky soup & giggling cauldron chaos!',
+    badgeEmoji: '🎃',
+    accentHex: '#EA580C',
+    bgHex: '#FFEDD5',
+    bannerBgHex: '#FED7AA',
+    patternClass: 'bg-seasonal-halloween',
+    recipeIds: ['pumpkin_spook_soup', 'monster_cupcakes', 'ghost_cookies'],
+    cosmeticIds: ['pumpkin_hat'],
+    emoteId: 'boo_ghost',
+    achievementId: 'seasonal_celebrator',
+    startMonthDay: '10-15',
+    endMonthDay: '11-05',
+    decorTagline: 'Lantern Glow & Friendly Ghost Steam!',
+  },
+  {
+    id: 'birthday_celebration',
+    name: 'Birthday Cake Bash',
+    subtitle: 'Confetti cakes, party milkshakes & sparkling kitchen balloons!',
+    badgeEmoji: '🎂',
+    accentHex: '#7C4DFF',
+    bgHex: '#EAE0FF',
+    bannerBgHex: '#DDD6FE',
+    patternClass: 'bg-seasonal-birthday',
+    recipeIds: ['confetti_birthday_cake', 'party_berry_shake', 'candle_cupcake_tower'],
+    cosmeticIds: ['party_cone_hat'],
+    emoteId: 'party_popper',
+    achievementId: 'seasonal_celebrator',
+    startMonthDay: '05-01',
+    endMonthDay: '05-20',
+    decorTagline: 'Confetti Banners & Birthday Whisking!',
+  },
+];
+
+export const SEASONAL_EVENT_MAP: Record<SeasonalEventId, SeasonalEventMeta> = Object.fromEntries(
+  SEASONAL_EVENTS.map((e) => [e.id, e])
+) as Record<SeasonalEventId, SeasonalEventMeta>;
+
+export function resolveActiveSeasonalEvent(now: number = Date.now()): {
+  activeEvent: SeasonalEventMeta | null;
+  activeEndsAt: number | null;
+  upcomingEvents: Array<{ event: SeasonalEventMeta; startsAt: number; endsAt: number }>;
+} {
+  const d = new Date(now);
+  const year = d.getUTCFullYear();
+
+  const buildWindow = (ev: SeasonalEventMeta, baseYear: number) => {
+    const [sm, sd] = ev.startMonthDay.split('-').map(Number);
+    const [em, ed] = ev.endMonthDay.split('-').map(Number);
+    const startYear = em < sm && d.getUTCMonth() + 1 <= em ? baseYear - 1 : baseYear;
+    const endYear = em < sm ? startYear + 1 : startYear;
+    const startsAt = Date.UTC(startYear, sm - 1, sd, 0, 0, 0, 0);
+    const endsAt = Date.UTC(endYear, em - 1, ed, 23, 59, 59, 999);
+    return { event: ev, startsAt, endsAt };
+  };
+
+  let activeEvent: SeasonalEventMeta | null = null;
+  let activeEndsAt: number | null = null;
+  const upcomingEvents: Array<{ event: SeasonalEventMeta; startsAt: number; endsAt: number }> = [];
+
+  for (const ev of SEASONAL_EVENTS) {
+    let win = buildWindow(ev, year);
+    if (now >= win.startsAt && now <= win.endsAt) {
+      activeEvent = ev;
+      activeEndsAt = win.endsAt;
+    } else {
+      if (win.endsAt < now) {
+        win = buildWindow(ev, year + 1);
+      }
+      upcomingEvents.push(win);
+    }
+  }
+
+  upcomingEvents.sort((a, b) => a.startsAt - b.startsAt);
+  return { activeEvent, activeEndsAt, upcomingEvents };
+}
+
+export const SPECIAL_GAME_MODES: SpecialGameModeMeta[] = [
+  {
+    id: 'standard',
+    name: 'Classic Panic',
+    shortDesc: 'Balanced 30s rounds, 5 recipes, and signature kitchen disasters.',
+    badgeEmoji: '🍳',
+    accentHex: '#FF4D7D',
+    bgHex: '#FFD6E0',
+    cookingSeconds: 30,
+    disasterFrequencyMultiplier: 1,
+    teamScoring: false,
+    mysteryRecipe: false,
+  },
+  {
+    id: 'rush_hour',
+    name: 'Rush Hour',
+    shortDesc: 'Snappy 15s turbo rounds — speed is everything!',
+    badgeEmoji: '⚡',
+    accentHex: '#EA580C',
+    bgHex: '#FFE5D4',
+    cookingSeconds: 15,
+    disasterFrequencyMultiplier: 1.25,
+    teamScoring: false,
+    mysteryRecipe: false,
+  },
+  {
+    id: 'teamwork',
+    name: 'Teamwork Mode',
+    shortDesc: 'All 3 chefs combine forces for a shared Team Kitchen Score!',
+    badgeEmoji: '🤝',
+    accentHex: '#159A73',
+    bgHex: '#CFF5E7',
+    cookingSeconds: 30,
+    disasterFrequencyMultiplier: 1,
+    teamScoring: true,
+    mysteryRecipe: false,
+  },
+  {
+    id: 'chaos',
+    name: 'Chaos Mode',
+    shortDesc: 'Double kitchen chaos events & high-energy frantic prep!',
+    badgeEmoji: '🔥',
+    accentHex: '#E11D48',
+    bgHex: '#FFE4E6',
+    cookingSeconds: 30,
+    disasterFrequencyMultiplier: 2,
+    teamScoring: false,
+    mysteryRecipe: false,
+  },
+  {
+    id: 'mystery_recipe',
+    name: 'Mystery Recipe',
+    shortDesc: 'Half the recipe card is hidden in flour dust — deduce the dish!',
+    badgeEmoji: '🔮',
+    accentHex: '#7C4DFF',
+    bgHex: '#EAE0FF',
+    cookingSeconds: 45,
+    disasterFrequencyMultiplier: 1,
+    teamScoring: false,
+    mysteryRecipe: true,
+  },
+  {
+    id: 'relaxed',
+    name: 'Relaxed Kitchen',
+    shortDesc: 'Calm 45s timers & gentle chaos — great for cozy experimenting.',
+    badgeEmoji: '🍵',
+    accentHex: '#0284C7',
+    bgHex: '#E0F2FE',
+    cookingSeconds: 45,
+    disasterFrequencyMultiplier: 0.4,
+    teamScoring: false,
+    mysteryRecipe: false,
+  },
+];
+
+export const SPECIAL_GAME_MODE_MAP: Record<SpecialGameModeId, SpecialGameModeMeta> =
+  Object.fromEntries(SPECIAL_GAME_MODES.map((m) => [m.id, m])) as Record<
+    SpecialGameModeId,
+    SpecialGameModeMeta
+  >;
+
+export const DEFAULT_ROOM_CONFIG: RoomGameConfig = {
+  mode: 'standard',
+  rounds: 5,
+  cookingSeconds: 30,
+  difficulty: 'normal',
+  chaosLevel: 'normal',
+  recipeFilter: 'all',
+  selectedRecipeIds: [],
+  speedBonusEnabled: true,
+  perfectBonusEnabled: true,
+  mistakePenaltyEnabled: true,
+  teamScoring: false,
+  mysteryIngredients: false,
+  isCustom: false,
+  isRanked: true,
+};
+
+export const BUILTIN_CUSTOM_CHALLENGE_PRESETS: Array<{
+  id: string;
+  title: string;
+  description: string;
+  badgeEmoji: string;
+  config: RoomGameConfig;
+}> = [
+  {
+    id: 'preset_no_mistakes',
+    title: 'Perfectionists Only',
+    description: 'Hard difficulty with zero tolerance for wrong ingredients!',
+    badgeEmoji: '✨',
+    config: {
+      ...DEFAULT_ROOM_CONFIG,
+      mode: 'standard',
+      rounds: 5,
+      cookingSeconds: 30,
+      difficulty: 'hard',
+      chaosLevel: 'normal',
+      mistakePenaltyEnabled: true,
+      isCustom: true,
+      isRanked: false,
+      presetName: 'Perfectionists Only',
+    },
+  },
+  {
+    id: 'preset_extreme_speed',
+    title: 'Extreme Speed Cooking',
+    description: '15-second turbo sprints across 7 hectic rounds!',
+    badgeEmoji: '⚡',
+    config: {
+      ...DEFAULT_ROOM_CONFIG,
+      mode: 'rush_hour',
+      rounds: 7,
+      cookingSeconds: 15,
+      difficulty: 'extreme',
+      chaosLevel: 'maximum',
+      isCustom: true,
+      isRanked: false,
+      presetName: 'Extreme Speed Cooking',
+    },
+  },
+  {
+    id: 'preset_dessert_duel',
+    title: 'Sweet Tooth Bake-Off',
+    description: 'All desserts menu with peaceful no-chaos frosting fun.',
+    badgeEmoji: '🍰',
+    config: {
+      ...DEFAULT_ROOM_CONFIG,
+      mode: 'relaxed',
+      rounds: 5,
+      cookingSeconds: 45,
+      difficulty: 'normal',
+      chaosLevel: 'off',
+      recipeFilter: 'desserts',
+      isCustom: true,
+      isRanked: false,
+      presetName: 'Sweet Tooth Bake-Off',
+    },
+  },
+  {
+    id: 'preset_mystery_madness',
+    title: 'Mystery Spice Madness',
+    description: 'Hidden recipe clues + maximum chaotic disasters!',
+    badgeEmoji: '🔮',
+    config: {
+      ...DEFAULT_ROOM_CONFIG,
+      mode: 'mystery_recipe',
+      rounds: 5,
+      cookingSeconds: 45,
+      difficulty: 'hard',
+      chaosLevel: 'maximum',
+      mysteryIngredients: true,
+      isCustom: true,
+      isRanked: false,
+      presetName: 'Mystery Spice Madness',
+    },
+  },
+];

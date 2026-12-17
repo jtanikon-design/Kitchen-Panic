@@ -19,20 +19,84 @@
 }
 
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
   body {
-    font-family: var(--font-sans);
+    font-family: "Plus Jakarta Sans", "Noto Sans Devanagari", "Noto Sans Telugu", "Noto Sans JP", ui-sans-serif, system-ui, sans-serif;
     background-color: #FFF8EE;
     color: #3B2322;
   }
 
   h1, h2, h3, h4, .font-display {
-    font-family: var(--font-display);
+    font-family: "Outfit", "Noto Sans Devanagari", "Noto Sans Telugu", "Noto Sans JP", ui-sans-serif, system-ui, sans-serif;
   }
 
   .font-mono-tabular {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Mobile Notch Safe-Area Helpers */
+.pt-safe {
+  padding-top: max(env(safe-area-inset-top, 0px), 0.5rem);
+}
+
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.5rem);
+}
+
+/* Accessibility Scaling & High Contrast Overrides */
+.kp-text-large {
+  font-size: 108%;
+}
+
+.kp-text-xl {
+  font-size: 118%;
+}
+
+.kp-high-contrast .game-card,
+.kp-high-contrast .game-btn {
+  border-color: #1A0F0E !important;
+  border-width: 3px !important;
+}
+
+.kp-high-contrast .text-\[\#765855\],
+.kp-high-contrast .text-\[\#8A6A66\] {
+  color: #2A1615 !important;
+}
+
+/* Seasonal Kitchen Themes */
+.bg-season-halloween {
+  background-color: #FFF3E0;
+  background-image: radial-gradient(rgba(234, 88, 12, 0.08) 2px, transparent 2px);
+  background-size: 24px 24px;
+}
+
+.bg-season-winter {
+  background-color: #EFF6FF;
+  background-image: radial-gradient(rgba(37, 99, 235, 0.08) 2px, transparent 2px);
+  background-size: 26px 26px;
+}
+
+.bg-season-valentine {
+  background-color: #FFF0F5;
+  background-image: radial-gradient(rgba(255, 77, 125, 0.09) 2px, transparent 2px);
+  background-size: 24px 24px;
+}
+
+.bg-season-summer {
+  background-color: #FEFCE8;
+  background-image: radial-gradient(rgba(245, 158, 11, 0.1) 2px, transparent 2px);
+  background-size: 24px 24px;
+}
+
+.bg-season-birthday {
+  background-color: #FAF5FF;
+  background-image: radial-gradient(rgba(124, 77, 255, 0.09) 2px, transparent 2px);
+  background-size: 22px 22px;
 }
 
 /* Warm craft paper background inspired by cozy indie game showcases */
@@ -549,6 +613,49 @@
 
 .animate-pot-steam {
   animation: potSteamFloat 2.1s ease-in-out infinite;
+}
+
+@keyframes reactionFloatUp {
+  0% {
+    transform: translateY(10px) scale(0.8);
+    opacity: 0;
+  }
+  18% {
+    transform: translateY(-4px) scale(1.06);
+    opacity: 1;
+  }
+  80% {
+    transform: translateY(-32px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-48px) scale(0.95);
+    opacity: 0;
+  }
+}
+
+.animate-reaction-float {
+  animation: reactionFloatUp 2.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+[data-motion="off"] *,
+[data-motion="off"] *::before,
+[data-motion="off"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+[data-motion="reduced"] .animate-float-slow,
+[data-motion="reduced"] .animate-float-reverse,
+[data-motion="reduced"] .animate-wiggle-panic,
+[data-motion="reduced"] .animate-screen-shake,
+[data-motion="reduced"] .animate-flame-dance,
+[data-motion="reduced"] .animate-winner-dance,
+[data-motion="reduced"] .animate-chef-idle,
+[data-motion="reduced"] .animate-chef-ready,
+[data-motion="reduced"] .animate-group-pose {
+  animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

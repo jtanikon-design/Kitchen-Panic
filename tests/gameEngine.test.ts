@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import {
+  ALL_RECIPES,
   CHEF_EMOTES,
   COSMETIC_ITEMS,
   DAILY_LOGIN_COINS,
@@ -17,11 +18,21 @@ import {
   RECIPE_CATEGORIES,
   RECIPES,
   TOTAL_ROUNDS,
+  resolveActiveSeasonalEvent,
 } from '../shared/catalog.ts';
-import type { ServerMessage } from '../shared/types.ts';
+import type { CustomRulePreset, ServerMessage } from '../shared/types.ts';
+import { BackupManager } from '../server/backupManager.ts';
+import { CommunityStore } from '../server/communityStore.ts';
 import { RoomManager } from '../server/gameEngine.ts';
 import { ProfileStore } from '../server/profileStore.ts';
+import { runQaSuite } from '../server/qaLab.ts';
 import { createKitchenPanicServer } from '../server/wsServer.ts';
+import {
+  EventSoundDeduper,
+  computeEffectiveGains,
+  normalizeSoundSettings,
+  resolveDesiredMusicTrack,
+} from '../src/utils/audioPreferences.ts';
 
 test('Catalog meets recipe, disaster, and ingredient integrity requirements', () => {
   assert.equal(RECIPES.length, 24, `Expected 24 recipes, got ${RECIPES.length}`);
@@ -58,7 +69,7 @@ test('Catalog meets recipe, disaster, and ingredient integrity requirements', ()
   ]);
 
   const recipeIds = new Set<string>();
-  for (const recipe of RECIPES) {
+  for (const recipe of ALL_RECIPES) {
     assert.ok(!recipeIds.has(recipe.id), `Duplicate recipe id: ${recipe.id}`);
     recipeIds.add(recipe.id);
     assert.ok(recipe.requiredIngredients.length >= 4);
@@ -1095,7 +1106,7 @@ test('3 real WebSocket clients receive identical 5-round rankings, handle result
 });
 
 test('Wardrobe cosmetics and emote catalogs cover all categories, rarities, and live emotes', () => {
-  assert.equal(COSMETIC_ITEMS.length, 22);
+  assert.equal(COSMETIC_ITEMS.length, 29);
   const categories = new Set(COSMETIC_ITEMS.map((c) => c.category));
   assert.deepEqual(
     ['hat', 'outfit', 'apron', 'accessory', 'face'].every((c) => categories.has(c as never)),
@@ -1106,11 +1117,10 @@ test('Wardrobe cosmetics and emote catalogs cover all categories, rarities, and 
     ['common', 'rare', 'epic', 'legendary'].every((r) => rarities.has(r as never)),
     true
   );
-  assert.equal(CHEF_EMOTES.length, 7);
-  assert.deepEqual(
-    CHEF_EMOTES.map((e) => e.id),
-    ['wave', 'laugh', 'dance', 'cry', 'shocked', 'facepalm', 'heart']
-  );
+  assert.ok(CHEF_EMOTES.length >= 7);
+  for (const id of ['wave', 'laugh', 'dance', 'cry', 'shocked', 'facepalm', 'heart']) {
+    assert.ok(CHEF_EMOTES.some((e) => e.id === id), `Missing base emote ${id}`);
+  }
   assert.ok(COSMETIC_ITEMS.some((c) => c.id === DEFAULT_EQUIPPED_COSMETICS.hat));
   assert.ok(COSMETIC_ITEMS.some((c) => c.id === DEFAULT_EQUIPPED_COSMETICS.outfit));
   assert.ok(COSMETIC_ITEMS.some((c) => c.id === DEFAULT_EQUIPPED_COSMETICS.face));
@@ -1171,8 +1181,13 @@ test('ProfileStore persists guest progression, daily login gifts, coin purchases
     // Grant match rewards -> participation + 1st place + recipes + disaster tamer unlocks silly, flower_crown, rainbow_apron, bear_hood
     const rewardRes = store1.grantMatchRewards(created.profile.profileId, {
       matchInstanceId: 'match-test-1',
+      roomCode: 'TEST01',
       playerId: 'p1',
+      chefId: 'mochi',
+      mode: 'standard',
+      isRanked: true,
       rank: 1,
+      score: 420,
       completedRecipes: 4,
       disastersSurvived: 3,
       awardsEarnedCount: 1,
@@ -1188,8 +1203,13 @@ test('ProfileStore persists guest progression, daily login gifts, coin purchases
     // Duplicate matchInstanceId reward claim must be ignored (strictly idempotent)
     const duplicateReward = store1.grantMatchRewards(created.profile.profileId, {
       matchInstanceId: 'match-test-1',
+      roomCode: 'TEST01',
       playerId: 'p1',
+      chefId: 'mochi',
+      mode: 'standard',
+      isRanked: true,
       rank: 1,
+      score: 420,
       completedRecipes: 4,
       disastersSurvived: 3,
       awardsEarnedCount: 1,
@@ -1205,7 +1225,7 @@ test('ProfileStore persists guest progression, daily login gifts, coin purchases
       day2
     );
     assert.equal(reloaded.created, false);
-    assert.equal(reloaded.profile.coins, 40 + 110);
+    assert.equal(reloaded.profile.coins, 40 + 110 + 25 + 40 + 35 + 60);
     assert.equal(reloaded.profile.equippedCosmetics.apron, 'pizza_apron');
     assert.ok(reloaded.profile.unlockedCosmeticIds.includes('bear_hood'));
     assert.equal(reloaded.profile.dailyRewardAvailable, true);
@@ -1710,3 +1730,573 @@ test('3 real WebSocket clients test Party Lobby joins, preset chat, emotes, coun
     await server.close();
   }
 });
+
+test('Audio preferences normalize cleanly, compute gains, select tracks, and suppress reconnect replay', () => {
+  const normalized = normalizeSoundSettings({
+    masterVolume: 1.8,
+    musicVolume: -0.4,
+    sfxVolume: 0.723,
+    muted: false,
+    musicEnabled: true,
+    sfxEnabled: false,
+  });
+  assert.equal(normalized.masterVolume, 1);
+  assert.equal(normalized.musicVolume, 0);
+  assert.equal(normalized.sfxVolume, 0.72);
+  assert.equal(normalized.sfxEnabled, false);
+
+  const gains = computeEffectiveGains({
+    ...normalized,
+    musicVolume: 0.6,
+    sfxVolume: 0.8,
+    sfxEnabled: false,
+  });
+  assert.equal(gains.masterGain, 1);
+  assert.equal(gains.musicGain, 0.6);
+  assert.equal(gains.sfxGain, 0);
+
+  const mutedGains = computeEffectiveGains({ ...normalized, muted: true });
+  assert.deepEqual(mutedGains, { masterGain: 0, musicGain: 0, sfxGain: 0 });
+
+  assert.equal(resolveDesiredMusicTrack({ roomState: null, secondsLeft: 0 }), 'landing');
+  assert.equal(
+    resolveDesiredMusicTrack({
+      roomState: { phase: 'LOBBY', activeDisaster: null, disasterEnded: false },
+      secondsLeft: 0,
+    }),
+    'lobby'
+  );
+  assert.equal(
+    resolveDesiredMusicTrack({
+      roomState: { phase: 'COOKING', activeDisaster: null, disasterEnded: false },
+      secondsLeft: 20,
+    }),
+    'cooking'
+  );
+  assert.equal(
+    resolveDesiredMusicTrack({
+      roomState: {
+        phase: 'COOKING',
+        activeDisaster: KITCHEN_DISASTERS[0],
+        disasterEnded: false,
+      },
+      secondsLeft: 20,
+    }),
+    'chaos'
+  );
+  assert.equal(
+    resolveDesiredMusicTrack({
+      roomState: { phase: 'COOKING', activeDisaster: null, disasterEnded: false },
+      secondsLeft: 5,
+    }),
+    'final_countdown'
+  );
+  assert.equal(
+    resolveDesiredMusicTrack({
+      roomState: { phase: 'MATCH_RESULTS', activeDisaster: null, disasterEnded: false },
+      secondsLeft: 0,
+    }),
+    'celebration'
+  );
+
+  const deduper = new EventSoundDeduper();
+  assert.equal(deduper.shouldPlay('disaster:ROOM1:1:STOVE_FIRE'), true);
+  assert.equal(deduper.shouldPlay('disaster:ROOM1:1:STOVE_FIRE'), false);
+  for (let i = 0; i < 300; i++) {
+    deduper.shouldPlay(`evt_${i}`);
+  }
+  assert.equal(deduper.shouldPlay('evt_299'), false);
+});
+
+test('UTC daily/weekly mission resets, 1-day streak grace, duplicate claim guard, and achievement unlocks', () => {
+  const store = new ProfileStore({ storageFilePath: null });
+  const day1 = Date.UTC(2026, 2, 10, 12, 0, 0);
+  const auth = store.authenticateProfile(undefined, undefined, day1);
+  const profileId = auth.profile.profileId;
+
+  const firstMission = auth.profile.dailyMissions[0];
+  assert.ok(firstMission);
+  assert.equal(auth.profile.dailyMissions.length, 3);
+  assert.ok(auth.profile.weeklyMissions.length >= 3);
+
+  // Day 1 -> Day 3 (diff = 2 days): 1-day grace window keeps streak advancing without hard reset
+  const day3 = Date.UTC(2026, 2, 12, 12, 0, 0);
+  const graceLogin = store.authenticateProfile(profileId, auth.profileToken, day3);
+  assert.equal(graceLogin.profile.streak.streakPaused, true);
+  assert.equal(graceLogin.profile.streak.loginStreak, 2);
+  // Daily missions reset for new UTC day
+  assert.notEqual(graceLogin.profile.dailyMissions[0].resetKey, firstMission.resetKey);
+
+  // Day 3 -> Day 6 (>2 days): resets streak cleanly to 1
+  const day6 = Date.UTC(2026, 2, 15, 12, 0, 0);
+  const brokenLogin = store.authenticateProfile(profileId, auth.profileToken, day6);
+  assert.equal(brokenLogin.profile.streak.loginStreak, 1);
+
+  // Record a winning match and test mission & achievement unlocks + duplicate claim guard
+  const matchAt = Date.UTC(2026, 2, 15, 13, 0, 0);
+  const summary = store.grantMatchRewards(profileId, {
+    matchInstanceId: 'match-utc-1',
+    roomCode: 'UTC001',
+    playerId: 'p1',
+    mode: 'standard',
+    isRanked: true,
+    rank: 1,
+    score: 680,
+    completedRecipes: 5,
+    disastersSurvived: 3,
+    chefId: 'mochi',
+    recipeIds: ['cheese_pizza', 'burger', 'ramen', 'tacos', 'waffles'],
+    bonusIngredients: 3,
+    noMissMatch: true,
+    fastestDishSeconds: 9,
+    totalCookSeconds: 60,
+    fastSubmits: 2,
+    awardsEarnedCount: 1,
+    teammateProfileIds: ['friend-a', 'friend-b'],
+    comebackWin: true,
+    seasonalDishesCount: 0,
+    now: matchAt,
+  });
+  assert.ok(summary);
+  assert.ok(summary.profile.xp > 0);
+  assert.ok(summary.reward.newlyUnlockedAchievements.length > 0);
+
+  // Duplicate matchInstanceId never double-grants rewards or stats
+  const dupSummary = store.grantMatchRewards(profileId, {
+    matchInstanceId: 'match-utc-1',
+    roomCode: 'UTC001',
+    playerId: 'p1',
+    mode: 'standard',
+    isRanked: true,
+    rank: 1,
+    score: 680,
+    completedRecipes: 5,
+    disastersSurvived: 3,
+    chefId: 'mochi',
+    recipeIds: ['cheese_pizza'],
+    bonusIngredients: 1,
+    noMissMatch: true,
+    fastestDishSeconds: 9,
+    totalCookSeconds: 20,
+    awardsEarnedCount: 1,
+    teammateProfileIds: [],
+    comebackWin: false,
+    seasonalDishesCount: 0,
+    now: matchAt + 1000,
+  });
+  assert.equal(dupSummary, null);
+
+  const reloaded = store.authenticateProfile(profileId, auth.profileToken, matchAt + 2000).profile;
+  const completedDaily = reloaded.dailyMissions.find((m) => m.completed && !m.claimed);
+  if (completedDaily) {
+    const claimed = store.claimMissionReward(profileId, 'daily', completedDaily.id, matchAt + 3000);
+    assert.ok(claimed.profile.coins > reloaded.coins);
+    assert.throws(
+      () => store.claimMissionReward(profileId, 'daily', completedDaily.id, matchAt + 3100),
+      (err: { code?: string }) => err.code === 'MISSION_ALREADY_CLAIMED'
+    );
+  }
+});
+
+test('Spectator mode preserves bowl privacy, blocks gameplay mutations, toggles allowSpectators, and emits match highlights', async () => {
+  const server = createKitchenPanicServer({
+    useEngineTimers: false,
+    profileStorePath: null,
+    communityStorePath: null,
+  });
+  await new Promise<void>((resolve) => server.httpServer.listen(0, '127.0.0.1', resolve));
+  const address = server.httpServer.address();
+  assert.ok(address && typeof address === 'object');
+  const wsUrl = `ws://127.0.0.1:${address.port}/ws`;
+
+  const p1 = await connectTestClient(wsUrl);
+  const p2 = await connectTestClient(wsUrl);
+  const p3 = await connectTestClient(wsUrl);
+  const spec = await connectTestClient(wsUrl);
+
+  try {
+    p1.ws.send(JSON.stringify({ type: 'create_room', playerName: 'HostOne', chefId: 'mochi' }));
+    const s1 = (await p1.nextMessage((m) => m.type === 'session_established')) as Extract<
+      ServerMessage,
+      { type: 'session_established' }
+    >;
+    const roomCode = s1.roomCode;
+
+    p2.ws.send(JSON.stringify({ type: 'join_room', roomCode, playerName: 'ChefTwo', chefId: 'yuzu' }));
+    p3.ws.send(JSON.stringify({ type: 'join_room', roomCode, playerName: 'ChefThree', chefId: 'taro' }));
+    await Promise.all([
+      p2.nextMessage((m) => m.type === 'session_established'),
+      p3.nextMessage((m) => m.type === 'session_established'),
+    ]);
+
+    // Host disables spectators -> join_spectator rejected, then re-enables -> allowed
+    p1.ws.send(JSON.stringify({ type: 'toggle_allow_spectators', allow: false }));
+    await p1.nextMessage((m) => m.type === 'room_state' && m.state.allowSpectators === false);
+
+    spec.ws.send(JSON.stringify({ type: 'join_spectator', roomCode, spectatorName: 'Watcher' }));
+    const denied = (await spec.nextMessage((m) => m.type === 'error')) as Extract<
+      ServerMessage,
+      { type: 'error' }
+    >;
+    assert.equal(denied.code, 'SPECTATORS_DISABLED');
+
+    p1.ws.send(JSON.stringify({ type: 'toggle_allow_spectators', allow: true }));
+    await p1.nextMessage((m) => m.type === 'room_state' && m.state.allowSpectators === true);
+
+    spec.ws.send(JSON.stringify({ type: 'join_spectator', roomCode, spectatorName: 'Watcher' }));
+    const specSess = (await spec.nextMessage(
+      (m) => m.type === 'spectator_session_established'
+    )) as Extract<ServerMessage, { type: 'spectator_session_established' }>;
+    assert.equal(specSess.state.players.length, 3);
+    assert.equal(specSess.state.spectatorCount, 1);
+
+    // Spectator cannot mutate gameplay
+    spec.ws.send(JSON.stringify({ type: 'select_ingredient', ingredientId: 'mozzarella' }));
+    const forbidden = (await spec.nextMessage((m) => m.type === 'error')) as Extract<
+      ServerMessage,
+      { type: 'error' }
+    >;
+    assert.equal(forbidden.code, 'SPECTATOR_FORBIDDEN');
+
+    // Ready all 3 chefs & start match
+    p1.ws.send(JSON.stringify({ type: 'toggle_ready', ready: true }));
+    p2.ws.send(JSON.stringify({ type: 'toggle_ready', ready: true }));
+    p3.ws.send(JSON.stringify({ type: 'toggle_ready', ready: true }));
+    await p1.nextMessage((m) => m.type === 'room_state' && m.state.players.every((p) => p.ready));
+    server.roomManager.startMatch(roomCode, s1.playerId, 50_000);
+    server.roomManager.beginCookingPhase(roomCode, 51_000);
+
+    const hostState = server.roomManager.getRoomState(roomCode, 51_100, s1.playerId)!;
+    const ing = hostState.currentRecipe!.requiredIngredients[0];
+
+    // P1 picks ingredient -> spectator sees bowlPrivate: true & empty unsubmitted bowl!
+    p1.ws.send(JSON.stringify({ type: 'select_ingredient', ingredientId: ing }));
+    const specSaw = (await spec.nextMessage(
+      (m) => m.type === 'room_state' && m.state.players[0].bowlCount === 1
+    )) as Extract<ServerMessage, { type: 'room_state' }>;
+    assert.equal(specSaw.state.players[0].bowlPrivate, true);
+    assert.deepEqual(specSaw.state.players[0].bowl, []);
+
+    // Spectator reaction broadcasts cleanly
+    spec.ws.send(JSON.stringify({ type: 'send_spectator_reaction', reactionId: 'lets_go' }));
+    const reactionEvt = (await p1.nextMessage(
+      (m) => m.type === 'spectator_reaction_triggered'
+    )) as Extract<ServerMessage, { type: 'spectator_reaction_triggered' }>;
+    assert.equal(reactionEvt.reaction.reactionId, 'lets_go');
+
+    // Play through remaining rounds quickly and verify Match Highlights are populated
+    for (let r = 1; r <= TOTAL_ROUNDS; r++) {
+      if (r > 1) {
+        server.roomManager.beginCookingPhase(roomCode, 52_000 + r * 5000);
+      }
+      const st = server.roomManager.getRoomState(roomCode, 52_500 + r * 5000, s1.playerId)!;
+      const rec = st.currentRecipe!;
+      for (const req of rec.requiredIngredients) {
+        try {
+          server.roomManager.selectIngredient(roomCode, s1.playerId, req, 52_600 + r * 5000);
+        } catch {
+          // already selected first item on round 1
+        }
+      }
+      server.roomManager.submitDish(roomCode, s1.playerId, 52_700 + r * 5000);
+      server.roomManager.finishCookingPhase(roomCode, 53_000 + r * 5000);
+      server.roomManager.advanceAfterRoundResults(roomCode, 53_500 + r * 5000);
+    }
+
+    const finalSpecState = server.roomManager.getRoomState(roomCode, 90_000, null)!;
+    assert.equal(finalSpecState.phase, 'MATCH_RESULTS');
+    assert.ok(finalSpecState.matchHighlights.length >= 1);
+  } finally {
+    p1.ws.close();
+    p2.ws.close();
+    p3.ws.close();
+    spec.ws.close();
+    await server.close();
+  }
+});
+
+test('Leaderboards exclude custom unranked matches, handle ties, support friends filter, recovery passkeys, export & delete', () => {
+  const store = new ProfileStore({ storageFilePath: null });
+  const now = Date.UTC(2026, 4, 1, 10, 0, 0);
+  const a1 = store.authenticateProfile(undefined, undefined, now);
+  const a2 = store.authenticateProfile(undefined, undefined, now);
+  const a3 = store.authenticateProfile(undefined, undefined, now);
+
+  store.updateAccountProfile(a1.profile.profileId, { displayName: 'TieAlpha' }, now);
+  store.updateAccountProfile(a2.profile.profileId, { displayName: 'TieBeta' }, now);
+  store.updateAccountProfile(a3.profile.profileId, { displayName: 'CustomOnlyChef' }, now);
+
+  store.addFriendByCode(a1.profile.profileId, a2.profile.friendCode, now);
+
+  // Ranked matches for a1 & a2 (exact tie at 500)
+  store.grantMatchRewards(a1.profile.profileId, {
+    matchInstanceId: 'lb-1',
+    roomCode: 'LB0001',
+    playerId: 'p1',
+    mode: 'standard',
+    isRanked: true,
+    rank: 1,
+    score: 500,
+    completedRecipes: 4,
+    disastersSurvived: 2,
+    chefId: 'mochi',
+    recipeIds: ['cheese_pizza'],
+    bonusIngredients: 2,
+    noMissMatch: true,
+    fastestDishSeconds: 10,
+    totalCookSeconds: 40,
+    awardsEarnedCount: 1,
+    teammateProfileIds: [],
+    comebackWin: false,
+    seasonalDishesCount: 0,
+    now: now + 1000,
+  });
+  store.grantMatchRewards(a2.profile.profileId, {
+    matchInstanceId: 'lb-2',
+    roomCode: 'LB0002',
+    playerId: 'p2',
+    mode: 'standard',
+    isRanked: true,
+    rank: 1,
+    score: 500,
+    completedRecipes: 4,
+    disastersSurvived: 2,
+    chefId: 'yuzu',
+    recipeIds: ['burger'],
+    bonusIngredients: 1,
+    noMissMatch: true,
+    fastestDishSeconds: 11,
+    totalCookSeconds: 44,
+    awardsEarnedCount: 0,
+    teammateProfileIds: [],
+    comebackWin: false,
+    seasonalDishesCount: 0,
+    now: now + 2000,
+  });
+
+  // Custom unranked match with higher score MUST NOT enter Ranked Leaderboards
+  store.grantMatchRewards(a3.profile.profileId, {
+    matchInstanceId: 'lb-3-custom',
+    roomCode: 'LB0003',
+    playerId: 'p3',
+    mode: 'chaos',
+    isRanked: false,
+    rank: 1,
+    score: 9999,
+    completedRecipes: 10,
+    disastersSurvived: 8,
+    chefId: 'taro',
+    recipeIds: ['ramen'],
+    bonusIngredients: 5,
+    noMissMatch: true,
+    fastestDishSeconds: 5,
+    totalCookSeconds: 20,
+    awardsEarnedCount: 2,
+    teammateProfileIds: [],
+    comebackWin: false,
+    seasonalDishesCount: 0,
+    now: now + 3000,
+  });
+
+  const lb = store.getLeaderboard({
+    metric: 'score',
+    period: 'daily',
+    viewerProfileId: a1.profile.profileId,
+    friendsOnly: false,
+    page: 1,
+    pageSize: 10,
+    now: now + 4000,
+  });
+  assert.equal(lb.entries.length, 2);
+  assert.equal(lb.entries[0].rank, 1);
+  assert.equal(lb.entries[1].rank, 1);
+  assert.equal(lb.entries[0].isTied, true);
+  assert.ok(lb.entries.every((e) => e.profileId !== a3.profile.profileId));
+
+  // Friends-only leaderboard works cleanly
+  const friendsLb = store.getLeaderboard({
+    metric: 'score',
+    period: 'all_time',
+    viewerProfileId: a1.profile.profileId,
+    friendsOnly: true,
+    page: 1,
+    pageSize: 10,
+    now: now + 4000,
+  });
+  assert.equal(friendsLb.entries.length, 2);
+
+  // Single-use recovery passkey rotates token and invalidates old token
+  const passkey = store.generateRecoveryCode(a1.profile.profileId, now + 5000);
+  assert.match(passkey.recoveryCode, /^KP-[A-Z0-9]{8}-[A-Z0-9]{8}$/);
+  const redeemed = store.redeemRecoveryCode(passkey.recoveryCode, now + 6000);
+  assert.equal(redeemed.profile.profileId, a1.profile.profileId);
+  assert.notEqual(redeemed.profileToken, a1.profileToken);
+
+  assert.throws(
+    () => store.redeemRecoveryCode(passkey.recoveryCode, now + 7000),
+    (err: { code?: string }) => err.code === 'RECOVERY_CODE_INVALID'
+  );
+
+  // Sanitized JSON export omits profileToken / private credentials
+  const exported = store.exportPlayerData(a1.profile.profileId, now + 8000);
+  assert.equal(exported.profileId, a1.profile.profileId);
+  assert.equal('profileToken' in exported, false);
+  assert.equal('recoveryCodeHash' in exported, false);
+
+  // Account deletion requires exact 'DELETE' confirmation and permanently removes account
+  assert.throws(
+    () => store.deleteAccount(a1.profile.profileId, 'NOPE'),
+    (err: { code?: string }) => err.code === 'CONFIRM_REQUIRED'
+  );
+  store.deleteAccount(a1.profile.profileId, 'DELETE');
+  assert.equal(store.getPublicProfile(a1.profile.profileId), null);
+});
+
+test('Special modes, seasonal UTC schedule, host transfer, community ratings/auto-hide, and blocked invites work accurately', () => {
+  const ps = new ProfileStore({ storageFilePath: null });
+  const cs = new CommunityStore({ storageFilePath: null });
+  const rm = new RoomManager({}, { useTimers: false, profileStore: ps, communityStore: cs });
+
+  // Seasonal UTC check (Summer Kitchen Party = July 1..15)
+  const summerDay = Date.UTC(2026, 6, 5, 12, 0, 0);
+  const season = resolveActiveSeasonalEvent(summerDay);
+  assert.equal(season.activeEvent?.id, 'summer_party');
+
+  // Special mode teamwork tracks shared teamScore across players
+  const p1 = ps.authenticateProfile();
+  const p2 = ps.authenticateProfile();
+  const p3 = ps.authenticateProfile();
+
+  const host = rm.createRoom('CoopHost', 'mochi', 1000, {
+    profileId: p1.profile.profileId,
+    gameConfig: { mode: 'teamwork', rounds: 3, cookingSeconds: 15 },
+  });
+  const j2 = rm.joinRoom(host.roomCode, 'CoopTwo', 'yuzu', 1010, {
+    profileId: p2.profile.profileId,
+  });
+  const j3 = rm.joinRoom(host.roomCode, 'CoopThree', 'taro', 1020, {
+    profileId: p3.profile.profileId,
+  });
+
+  // Host leaves in lobby -> host automatically transfers cleanly
+  rm.leaveRoom(host.roomCode, host.playerId, 1030);
+  const afterLeave = rm.getRoomState(host.roomCode, 1035);
+  assert.ok(afterLeave);
+  assert.equal(afterLeave.players.length, 2);
+  assert.equal(afterLeave.players[0].isHost, true);
+
+  // Blocked user cannot send friend/room invite
+  ps.blockPlayer(p1.profile.profileId, p2.profile.profileId);
+  const canInvite = ps.canInviteTarget(p2.profile.profileId, p1.profile.profileId);
+  assert.equal(canInvite.ok, false);
+
+  // Start teamwork match with j2 as new host
+  rm.joinRoom(host.roomCode, 'CoopFour', 'peach', 1040);
+  rm.toggleReady(host.roomCode, j2.playerId, true, 1050);
+  rm.toggleReady(host.roomCode, j3.playerId, true, 1060);
+  const allSt = rm.getRoomState(host.roomCode, 1070)!;
+  rm.toggleReady(host.roomCode, allSt.players[2].id, true, 1070);
+  rm.startMatch(host.roomCode, j2.playerId, 1080);
+  rm.beginCookingPhase(host.roomCode, 1100);
+  const roundSt = rm.getRoomState(host.roomCode, 1150, j2.playerId)!;
+  for (const ing of roundSt.currentRecipe!.requiredIngredients) {
+    rm.selectIngredient(host.roomCode, j2.playerId, ing, 1200);
+  }
+  rm.submitDish(host.roomCode, j2.playerId, 1300);
+  rm.finishCookingPhase(host.roomCode, 1400);
+  const postRoundState = rm.getRoomState(host.roomCode, 1450)!;
+  assert.ok(postRoundState.teamScore > 0);
+
+  // Community custom preset creation, rating, and report auto-hide threshold (3 reports -> hidden)
+  const preset = cs.saveCustomPreset(
+    p1.profile.profileId,
+    'PresetHost',
+    'Spicy 45s Chaos',
+    'Balanced party chaos rules',
+    { mode: 'chaos', rounds: 5, cookingSeconds: 45 },
+    true
+  );
+  const rated = cs.ratePreset(p2.profile.profileId, preset.id, 5);
+  assert.equal(rated.ratingSum / rated.ratingCount, 5);
+  assert.equal(rated.ratingCount, 1);
+
+  cs.reportPreset('reporter_1', preset.id, 'test 1');
+  cs.reportPreset('reporter_2', preset.id, 'test 2');
+  cs.reportPreset('reporter_3', preset.id, 'test 3');
+  const hubAfterReports = cs.getCommunityHubData(ps, p1.profile.profileId, [], 1);
+  assert.ok(!hubAfterReports.featuredPresets.some((p: CustomRulePreset) => p.id === preset.id));
+});
+
+test('Admin auth enforces 401, encrypted BackupManager roundtrips with safety snapshot, and QA Lab passes', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kp-backup-test-'));
+  const backupDir = path.join(tempDir, 'backups');
+  const adminSecret = 'test-kitchen-admin-secret-999';
+
+  const server = createKitchenPanicServer({
+    useEngineTimers: false,
+    profileStorePath: null,
+    communityStorePath: null,
+    backupDir,
+    adminSecret,
+  });
+  await new Promise<void>((resolve) => server.httpServer.listen(0, '127.0.0.1', resolve));
+  const address = server.httpServer.address();
+  assert.ok(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    // Unauthenticated admin endpoint MUST return 401
+    const unauthRes = await fetch(`${baseUrl}/api/admin/overview`);
+    assert.equal(unauthRes.status, 401);
+
+    // Wrong secret rejected
+    const badLogin = await fetch(`${baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret: 'wrong-secret' }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    // Valid secret yields signed bearer token
+    const goodLogin = await fetch(`${baseUrl}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secret: adminSecret }),
+    });
+    assert.equal(goodLogin.status, 200);
+    const { token } = (await goodLogin.json()) as { token: string };
+    assert.ok(token);
+
+    // Seed profile & test encrypted BackupManager roundtrip + safety snapshot on restore
+    const ps = new ProfileStore({ storageFilePath: null });
+    const a1 = ps.authenticateProfile();
+    ps.updateAccountProfile(a1.profile.profileId, { displayName: 'BackupChef' });
+
+    const bm = new BackupManager({
+      backupDir,
+      encryptionKey: 'backup-aes-test-key',
+    });
+    const meta = bm.createBackup(ps, 'unit_test_snapshot');
+    assert.equal(meta.encrypted, true);
+    assert.equal(meta.profileCount, 1);
+
+    const validation = bm.validateBackup(meta.id);
+    assert.equal(validation.valid, true);
+
+    ps.updateAccountProfile(a1.profile.profileId, { displayName: 'ModifiedBeforeRestore' });
+    const restored = bm.restoreBackup(meta.id, ps);
+    assert.equal(restored.restoredProfilesCount, 1);
+    assert.ok(restored.safetyBackup.id);
+    const restoredProfile = ps.authenticateProfile(a1.profile.profileId, a1.profileToken).profile;
+    assert.equal(restoredProfile.displayName, 'BackupChef');
+
+    // Run isolated QA & multi-room load suite cleanly via QA module
+    const report = runQaSuite({ includeLoadTest: true, scaleRooms: 10 });
+    assert.equal(report.failedCount, 0, `QA failures: ${JSON.stringify(report.cases.filter((c) => !c.passed))}`);
+    assert.ok(report.passedCount >= 6);
+  } finally {
+    await server.close();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+

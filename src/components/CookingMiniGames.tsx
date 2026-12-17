@@ -122,7 +122,7 @@ export const ChoppingMiniGame: React.FC<MiniGameProps> = ({
         type="button"
         disabled={disabled || chopped}
         onClick={handleChop}
-        className="w-full py-3 rounded-xl bg-[#FF4D7D] hover:bg-[#FF3369] text-white font-display font-extrabold text-sm game-btn cursor-pointer"
+        className="w-full min-h-[48px] py-3 rounded-xl bg-[#FF4D7D] hover:bg-[#FF3369] text-white font-display font-extrabold text-sm game-btn cursor-pointer touch-none"
       >
         {chopped ? 'Chopped!' : 'CHOP NOW!'}
       </button>
@@ -256,7 +256,7 @@ export const MixingMiniGame: React.FC<MiniGameProps> = ({
           type="button"
           disabled={disabled || locked}
           onClick={handleTapStir}
-          className="py-2.5 rounded-xl bg-[#EAE0FF] hover:bg-[#DDD0FF] text-[#3B2322] font-display font-extrabold text-xs sm:text-sm game-btn cursor-pointer"
+          className="min-h-[48px] py-3 rounded-xl bg-[#EAE0FF] hover:bg-[#DDD0FF] text-[#3B2322] font-display font-extrabold text-xs sm:text-sm game-btn cursor-pointer touch-none"
         >
           Tap to Stir!
         </button>
@@ -276,7 +276,7 @@ export const MixingMiniGame: React.FC<MiniGameProps> = ({
           onPointerCancel={() => {
             if (holding) finishMix(fillRef.current);
           }}
-          className="py-2.5 rounded-xl bg-[#7C4DFF] hover:bg-[#6A38F5] text-white font-display font-extrabold text-xs sm:text-sm game-btn cursor-pointer touch-none select-none"
+          className="min-h-[48px] py-3 rounded-xl bg-[#7C4DFF] hover:bg-[#6A38F5] text-white font-display font-extrabold text-xs sm:text-sm game-btn cursor-pointer touch-none select-none"
         >
           {holding ? 'Release in Green!' : 'Hold to Whisk'}
         </button>
@@ -389,7 +389,7 @@ export const FryingMiniGame: React.FC<MiniGameProps> = ({
         type="button"
         disabled={disabled || stopped}
         onClick={handleStopHeat}
-        className="w-full py-3 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white font-display font-extrabold text-sm game-btn cursor-pointer"
+        className="w-full min-h-[48px] py-3 rounded-xl bg-[#EA580C] hover:bg-[#C2410C] text-white font-display font-extrabold text-sm game-btn cursor-pointer touch-none"
       >
         {stopped ? 'Heat Locked!' : 'STOP HEAT!'}
       </button>
@@ -577,7 +577,7 @@ export const PlatingMiniGame: React.FC<MiniGameProps> = ({
                 if (disabled || submitted || isUsed) return;
                 setSelectedIdx(isSelected ? null : idx);
               }}
-              className={`px-3 py-2 rounded-xl border-2 flex items-center gap-1.5 text-xs font-extrabold transition-all touch-none ${
+              className={`min-h-[48px] px-3 py-2.5 rounded-xl border-2 flex items-center gap-1.5 text-xs font-extrabold transition-all touch-none ${
                 isUsed
                   ? 'opacity-35 bg-white border-[#D8C5B8] cursor-default'
                   : isSelected

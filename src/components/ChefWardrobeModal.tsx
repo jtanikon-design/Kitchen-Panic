@@ -536,8 +536,8 @@ export const ChefWardrobeModal: React.FC<ChefWardrobeModalProps> = ({
                           >
                             {isPreviewing ? 'Trying On' : 'Try On'}
                           </button>
-                          <div className="flex-1 rounded-xl bg-[#EAE0FF]/65 border border-[#7C4DFF]/40 px-2.5 py-1.5 text-[10px] font-extrabold text-[#5B21B6] leading-tight">
-                            {item.unlock.type === 'achievement'
+                          <div className="flex-1 rounded-xl bg-[#EAE0FF]/65 border border-[#7C4DFF]/40 px-2.5 py-2 text-[10px] font-extrabold text-[#5B21B6] leading-tight">
+                            {item.unlock.type === 'achievement' || item.unlock.type === 'milestone'
                               ? item.unlock.requirementLabel
                               : 'Starter Item'}
                           </div>

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {
+  ALL_RECIPES,
   CHEF_CHARACTERS,
   CHEF_EMOTE_MAP,
   COOKING_ROUND_SECONDS,
@@ -15,15 +16,21 @@ import {
   LOBBY_COUNTDOWN_SECONDS,
   MAX_BOWL_SIZE,
   MAX_PLAYERS_PER_ROOM,
+  MAX_SPECTATORS_PER_ROOM,
   RECIPES,
   ROUND_RESULTS_SECONDS,
   ROUND_REVEAL_SECONDS,
+  SPECTATOR_REACTION_COOLDOWN_MS,
+  SPECTATOR_REACTION_DISPLAY_MS,
+  SPECTATOR_REACTION_MAP,
   STARTER_COSMETIC_IDS,
   TOTAL_ROUNDS,
+  resolveActiveSeasonalEvent,
 } from '../shared/catalog.ts';
 import type {
   ActiveLobbyBubble,
   ActivePlayerEmote,
+  ChallengeNotification,
   ChefEmoteId,
   ChefId,
   ChefMood,
@@ -39,6 +46,7 @@ import type {
   FunnyAward,
   KitchenDisaster,
   LobbyChatMessage,
+  MatchHighlight,
   MatchPhase,
   MatchRewardSummary,
   PlayerProfilePublic,
@@ -46,12 +54,21 @@ import type {
   PublicPlayer,
   PublicRoomState,
   Recipe,
+  RoomGameConfig,
   RoundSummary,
+  SeasonalEventId,
+  SpectatorPublic,
+  SpectatorReactionEvent,
+  SpectatorReactionId,
 } from '../shared/types.ts';
 import {
   ProfileStore,
   validateCosmeticsAgainstOwned,
 } from './profileStore.ts';
+import {
+  CommunityStore,
+  sanitizeAndValidateRoomConfig,
+} from './communityStore.ts';
 
 const VALID_COOKING_ACTIONS: CookingActionType[] = ['chop', 'mix', 'fry', 'plate'];
 
@@ -115,7 +132,18 @@ export interface InternalPlayer {
   };
 }
 
+export interface InternalSpectator {
+  id: string;
+  token: string;
+  name: string;
+  joinedAt: number;
+  connected: boolean;
+  disconnectedAt: number | null;
+  lastReactionAt: number;
+}
+
 export interface InternalRoom {
+  stateVersion: number;
   roomCode: string;
   matchInstanceId: string;
   matchRewardsGranted: boolean;
@@ -125,8 +153,12 @@ export interface InternalRoom {
   phase: MatchPhase;
   roundNumber: number;
   phaseEndsAt: number;
+  roundStartedAt: number;
   lobbyCountdownEndsAt: number | null;
   lobbyChat: LobbyChatMessage[];
+  gameConfig: RoomGameConfig;
+  activeSeasonEventId: SeasonalEventId | null;
+  teamScore: number;
   roundRecipes: Recipe[];
   roundDisasters: KitchenDisaster[];
   currentRecipe: Recipe | null;
@@ -138,6 +170,11 @@ export interface InternalRoom {
   disasterTriggerTargetAt: number | null;
   lastItemTargetedPlayerId: string | null;
   players: InternalPlayer[];
+  allowSpectators: boolean;
+  maxSpectators: number;
+  spectators: InternalSpectator[];
+  spectatorReactions: SpectatorReactionEvent[];
+  matchHighlights: MatchHighlight[];
   roundHistory: RoundSummary[];
   latestRoundSummary: RoundSummary | null;
   awards: FunnyAward[];
@@ -170,6 +207,7 @@ export interface EngineCallbacks {
     playerName: string,
     chefId: ChefId
   ) => void;
+  onSpectatorReactionTriggered?: (roomCode: string, reaction: SpectatorReactionEvent) => void;
   onMatchRewards?: (
     roomCode: string,
     rewards: Array<{
@@ -177,6 +215,7 @@ export interface EngineCallbacks {
       profileId: string;
       reward: MatchRewardSummary;
       profile: PlayerProfilePublic;
+      notifications: ChallengeNotification[];
     }>
   ) => void;
   onPlayerKicked?: (roomCode: string, playerId: string, reason: string) => void;
@@ -237,6 +276,7 @@ export class RoomManager {
   private callbacks: EngineCallbacks;
   private useTimers: boolean;
   private profileStore: ProfileStore | null;
+  private communityStore: CommunityStore | null;
   private lobbyCountdownMs: number;
 
   constructor(
@@ -244,17 +284,63 @@ export class RoomManager {
     options: {
       useTimers?: boolean;
       profileStore?: ProfileStore | null;
+      communityStore?: CommunityStore | null;
       lobbyCountdownMs?: number;
     } = {}
   ) {
     this.callbacks = callbacks;
     this.useTimers = options.useTimers ?? true;
     this.profileStore = options.profileStore ?? null;
+    this.communityStore = options.communityStore ?? null;
     this.lobbyCountdownMs = options.lobbyCountdownMs ?? LOBBY_COUNTDOWN_SECONDS * 1000;
   }
 
   public getRoomCount(): number {
     return this.rooms.size;
+  }
+
+  public getOngoingMatchCount(): number {
+    let count = 0;
+    for (const r of this.rooms.values()) {
+      if (r.phase !== 'LOBBY' && r.phase !== 'MATCH_RESULTS') count += 1;
+    }
+    return count;
+  }
+
+  public getTotalSpectatorCount(): number {
+    let count = 0;
+    for (const r of this.rooms.values()) {
+      count += r.spectators.filter((s) => s.connected).length;
+    }
+    return count;
+  }
+
+  /**
+   * Read-only monitoring snapshot for administrators. Never leaks secret bowls or tokens.
+   */
+  public getAdminRoomSnapshots() {
+    return Array.from(this.rooms.values()).map((r) => ({
+      roomCode: r.roomCode,
+      phase: r.phase,
+      roundNumber: r.roundNumber,
+      totalRounds: r.gameConfig.rounds,
+      mode: r.gameConfig.mode,
+      isRanked: r.gameConfig.isRanked,
+      playerCount: r.players.length,
+      connectedPlayers: r.players.filter((p) => p.connected).length,
+      spectatorCount: r.spectators.filter((s) => s.connected).length,
+      createdAt: r.createdAt,
+      lastActivityAt: r.lastActivityAt,
+    }));
+  }
+
+  public findOnlineRoomForProfile(profileId: string): string | null {
+    for (const r of this.rooms.values()) {
+      if (r.players.some((p) => p.profileId === profileId && p.connected)) {
+        return r.roomCode;
+      }
+    }
+    return null;
   }
 
   public getRoomState(
@@ -314,12 +400,28 @@ export class RoomManager {
     return available ? available.id : CHEF_CHARACTERS[0].id;
   }
 
+  private resolveSeasonId(now: number): SeasonalEventId | null {
+    const forced = this.communityStore?.getContentOverrides().forcedSeasonalEventId;
+    if (forced) return forced;
+    return resolveActiveSeasonalEvent(now).activeEvent?.id ?? null;
+  }
+
   public createRoom(
     rawName: string,
     preferredChef?: ChefId,
     now: number = Date.now(),
-    extras: { profileId?: string | null; cosmetics?: EquippedCosmetics } = {}
+    extras: {
+      profileId?: string | null;
+      cosmetics?: EquippedCosmetics;
+      allowSpectators?: boolean;
+      maxSpectators?: number;
+      gameConfig?: Partial<RoomGameConfig>;
+    } = {}
   ): { roomCode: string; playerId: string; playerToken: string; state: PublicRoomState } {
+    if (extras.profileId && this.profileStore) {
+      this.profileStore.assertNotRestricted(extras.profileId, now);
+    }
+
     const roomCode = this.generateUniqueRoomCode();
     const playerId = crypto.randomUUID();
     const playerToken = crypto.randomBytes(24).toString('hex');
@@ -329,6 +431,10 @@ export class RoomManager {
         : CHEF_CHARACTERS[0].id;
     const profileId = extras.profileId ?? null;
     const cosmetics = this.resolveInitialCosmetics(profileId, extras.cosmetics);
+
+    const overrides = this.communityStore?.getContentOverrides();
+    const gameConfig = sanitizeAndValidateRoomConfig(extras.gameConfig, overrides);
+    const activeSeasonEventId = this.resolveSeasonId(now);
 
     const host: InternalPlayer = {
       id: playerId,
@@ -367,6 +473,7 @@ export class RoomManager {
     };
 
     const room: InternalRoom = {
+      stateVersion: 1,
       roomCode,
       matchInstanceId: crypto.randomUUID(),
       matchRewardsGranted: false,
@@ -376,8 +483,12 @@ export class RoomManager {
       phase: 'LOBBY',
       roundNumber: 0,
       phaseEndsAt: 0,
+      roundStartedAt: 0,
       lobbyCountdownEndsAt: null,
       lobbyChat: [],
+      gameConfig,
+      activeSeasonEventId,
+      teamScore: 0,
       roundRecipes: [],
       roundDisasters: [],
       currentRecipe: null,
@@ -389,6 +500,11 @@ export class RoomManager {
       disasterTriggerTargetAt: null,
       lastItemTargetedPlayerId: null,
       players: [host],
+      allowSpectators: extras.allowSpectators ?? true,
+      maxSpectators: Math.max(1, Math.min(20, extras.maxSpectators ?? MAX_SPECTATORS_PER_ROOM)),
+      spectators: [],
+      spectatorReactions: [],
+      matchHighlights: [],
       roundHistory: [],
       latestRoundSummary: null,
       awards: [],
@@ -404,6 +520,39 @@ export class RoomManager {
     return { roomCode, playerId, playerToken, state };
   }
 
+  public updateRoomConfig(
+    roomCode: string,
+    hostPlayerId: string,
+    partialConfig: Partial<RoomGameConfig>,
+    now: number = Date.now()
+  ): PublicRoomState {
+    const room = this.requireRoom(roomCode);
+    if (room.phase !== 'LOBBY') {
+      throw makeError('INVALID_PHASE', 'Game rules lock once the match begins.');
+    }
+    const host = this.requirePlayer(room, hostPlayerId);
+    if (!host.isHost) {
+      throw makeError('NOT_HOST', 'Only the Head Chef can edit match rules.');
+    }
+
+    const overrides = this.communityStore?.getContentOverrides();
+    room.gameConfig = sanitizeAndValidateRoomConfig(partialConfig, overrides);
+    room.lastActivityAt = now;
+
+    if (room.lobbyCountdownEndsAt !== null) {
+      this.cancelLobbyCountdown(
+        room,
+        now,
+        'Match rules updated — chefs can review settings!'
+      );
+      return this.toPublicState(room, now, hostPlayerId);
+    }
+
+    const state = this.toPublicState(room, now, hostPlayerId);
+    this.callbacks.onRoomUpdated?.(room.roomCode, this.toPublicState(room, now));
+    return state;
+  }
+
   public joinRoom(
     rawCode: string,
     rawName: string,
@@ -411,6 +560,9 @@ export class RoomManager {
     now: number = Date.now(),
     extras: { profileId?: string | null; cosmetics?: EquippedCosmetics } = {}
   ): { roomCode: string; playerId: string; playerToken: string; state: PublicRoomState } {
+    if (extras.profileId && this.profileStore) {
+      this.profileStore.assertNotRestricted(extras.profileId, now);
+    }
     const roomCode = normalizeRoomCode(rawCode);
     const room = this.rooms.get(roomCode);
     if (!room) {
@@ -958,20 +1110,284 @@ export class RoomManager {
     return this.toPublicState(room, now);
   }
 
+  // =========================================================================
+  // SPECTATOR MODE (STRICTLY SEPARATE FROM THE 3 PLAYER SLOTS)
+  // =========================================================================
+  public joinSpectator(
+    rawCode: string,
+    rawName: string,
+    now: number = Date.now()
+  ): { roomCode: string; spectatorId: string; spectatorToken: string; state: PublicRoomState } {
+    const roomCode = normalizeRoomCode(rawCode);
+    const room = this.rooms.get(roomCode);
+    if (!room) {
+      throw makeError('ROOM_NOT_FOUND', `No kitchen found with code "${roomCode || '???'}".`);
+    }
+    if (!room.allowSpectators) {
+      throw makeError('SPECTATORS_DISABLED', 'Spectator seats are closed for this private kitchen.');
+    }
+    const activeCount = room.spectators.filter((s) => s.connected).length;
+    if (activeCount >= room.maxSpectators) {
+      throw makeError('SPECTATORS_FULL', 'Spectator gallery is currently full!');
+    }
+
+    const spectatorId = `spec_${crypto.randomUUID()}`;
+    const spectatorToken = crypto.randomBytes(24).toString('hex');
+    const spectator: InternalSpectator = {
+      id: spectatorId,
+      token: spectatorToken,
+      name: sanitizePlayerName(rawName || 'Viewer'),
+      joinedAt: now,
+      connected: true,
+      disconnectedAt: null,
+      lastReactionAt: 0,
+    };
+
+    room.spectators.push(spectator);
+    room.lastActivityAt = now;
+
+    this.callbacks.onToast?.(roomCode, `${spectator.name} tuned in to watch live!`, 'info');
+    this.callbacks.onRoomUpdated?.(roomCode, this.toPublicState(room, now, null));
+    return {
+      roomCode,
+      spectatorId,
+      spectatorToken,
+      state: this.toPublicState(room, now, null),
+    };
+  }
+
+  public reconnectSpectator(
+    rawCode: string,
+    spectatorToken: string,
+    now: number = Date.now()
+  ): { roomCode: string; spectatorId: string; spectatorToken: string; state: PublicRoomState } {
+    const roomCode = normalizeRoomCode(rawCode);
+    const room = this.rooms.get(roomCode);
+    if (!room) {
+      throw makeError('ROOM_NOT_FOUND', 'That kitchen broadcast has ended.');
+    }
+    const spec = room.spectators.find((s) => s.token === spectatorToken);
+    if (!spec) {
+      throw makeError('INVALID_SPECTATOR_SESSION', 'Spectator pass expired.');
+    }
+    spec.connected = true;
+    spec.disconnectedAt = null;
+    room.lastActivityAt = now;
+    this.callbacks.onRoomUpdated?.(roomCode, this.toPublicState(room, now, null));
+    return {
+      roomCode,
+      spectatorId: spec.id,
+      spectatorToken: spec.token,
+      state: this.toPublicState(room, now, null),
+    };
+  }
+
+  public handleSpectatorDisconnect(
+    roomCode: string,
+    spectatorId: string,
+    now: number = Date.now()
+  ): void {
+    const room = this.rooms.get(normalizeRoomCode(roomCode));
+    if (!room) return;
+    const spec = room.spectators.find((s) => s.id === spectatorId);
+    if (!spec) return;
+    spec.connected = false;
+    spec.disconnectedAt = now;
+    this.callbacks.onRoomUpdated?.(room.roomCode, this.toPublicState(room, now, null));
+  }
+
+  public leaveSpectator(
+    roomCode: string,
+    spectatorId: string,
+    now: number = Date.now()
+  ): void {
+    const room = this.rooms.get(normalizeRoomCode(roomCode));
+    if (!room) return;
+    const before = room.spectators.length;
+    room.spectators = room.spectators.filter((s) => s.id !== spectatorId);
+    if (room.spectators.length !== before) {
+      this.callbacks.onRoomUpdated?.(room.roomCode, this.toPublicState(room, now, null));
+    }
+  }
+
+  public toggleAllowSpectators(
+    roomCode: string,
+    hostPlayerId: string,
+    allow: boolean,
+    now: number = Date.now()
+  ): PublicRoomState {
+    const room = this.requireRoom(roomCode);
+    const host = this.requirePlayer(room, hostPlayerId);
+    if (!host.isHost) {
+      throw makeError('NOT_HOST', 'Only the Head Chef can change spectator permissions.');
+    }
+    room.allowSpectators = Boolean(allow);
+    if (!room.allowSpectators) {
+      room.spectators = [];
+    }
+    room.lastActivityAt = now;
+    const state = this.toPublicState(room, now, hostPlayerId);
+    this.callbacks.onRoomUpdated?.(room.roomCode, this.toPublicState(room, now));
+    return state;
+  }
+
+  public triggerSpectatorReaction(
+    roomCode: string,
+    spectatorId: string,
+    reactionId: SpectatorReactionId,
+    now: number = Date.now()
+  ): SpectatorReactionEvent {
+    const room = this.requireRoom(roomCode);
+    const spec = room.spectators.find((s) => s.id === spectatorId && s.connected);
+    if (!spec) {
+      throw makeError('SPECTATOR_NOT_FOUND', 'Spectator session not found in this room.');
+    }
+    const meta = SPECTATOR_REACTION_MAP[reactionId];
+    if (!meta) {
+      throw makeError('INVALID_REACTION', 'Unknown spectator reaction.');
+    }
+    if (spec.lastReactionAt > 0 && now - spec.lastReactionAt < SPECTATOR_REACTION_COOLDOWN_MS) {
+      throw makeError('REACTION_COOLDOWN', 'Hold on! Next reaction ready in a moment.');
+    }
+
+    spec.lastReactionAt = now;
+    const ev: SpectatorReactionEvent = {
+      id: crypto.randomUUID(),
+      spectatorId: spec.id,
+      spectatorName: spec.name,
+      reactionId,
+      text: meta.text,
+      emoji: meta.emoji,
+      accentHex: meta.accentHex,
+      bgHex: meta.bgHex,
+      createdAt: now,
+      expiresAt: now + SPECTATOR_REACTION_DISPLAY_MS,
+    };
+
+    room.spectatorReactions.push(ev);
+    if (room.spectatorReactions.length > 20) {
+      room.spectatorReactions.splice(0, room.spectatorReactions.length - 20);
+    }
+
+    this.callbacks.onSpectatorReactionTriggered?.(room.roomCode, ev);
+    this.callbacks.onRoomUpdated?.(room.roomCode, this.toPublicState(room, now));
+    return ev;
+  }
+
+  private pushHighlight(room: InternalRoom, highlight: Omit<MatchHighlight, 'id'>): void {
+    room.matchHighlights.push({
+      id: crypto.randomUUID(),
+      ...highlight,
+    });
+    if (room.matchHighlights.length > 16) {
+      room.matchHighlights.shift();
+    }
+  }
+
+  private selectMatchRecipes(room: InternalRoom): Recipe[] {
+    const overrides = this.communityStore?.getContentOverrides();
+    const disabledSet = new Set(overrides?.disabledRecipeIds ?? []);
+    const roundsCount = room.gameConfig.rounds;
+    const filter = room.gameConfig.recipeFilter;
+
+    // Base pool uses core recipes + active seasonal recipes when appropriate
+    let pool: Recipe[] = ALL_RECIPES.filter((r) => {
+      if (disabledSet.has(r.id)) return false;
+      if (!r.seasonalEventId) return true;
+      return r.seasonalEventId === room.activeSeasonEventId || filter === 'selected';
+    });
+
+    if (filter === 'selected' && room.gameConfig.selectedRecipeIds.length > 0) {
+      const selected = room.gameConfig.selectedRecipeIds
+        .map((id) => ALL_RECIPES.find((r) => r.id === id))
+        .filter((r): r is Recipe => Boolean(r && !disabledSet.has(r.id)));
+      if (selected.length > 0) {
+        const out: Recipe[] = [];
+        for (let i = 0; i < roundsCount; i++) {
+          out.push(selected[i % selected.length]);
+        }
+        return out;
+      }
+    }
+
+    if (filter === 'fast_food') {
+      pool = pool.filter((r) => r.category === 'Fast Food');
+    } else if (filter === 'desserts') {
+      pool = pool.filter((r) => r.category === 'Desserts' || r.category === 'Sweet Treats');
+    } else if (filter === 'indian') {
+      pool = pool.filter((r) => r.category === 'Indian Favorites');
+    } else if (filter === 'drinks') {
+      pool = pool.filter((r) => r.category === 'Drinks');
+    }
+
+    if (room.gameConfig.difficulty === 'easy') {
+      const easy = pool.filter((r) => r.difficulty <= 2);
+      if (easy.length >= roundsCount) pool = easy;
+    } else if (room.gameConfig.difficulty === 'hard' || room.gameConfig.difficulty === 'extreme') {
+      const hard = pool.filter((r) => r.difficulty >= 2);
+      if (hard.length >= roundsCount) pool = hard;
+    }
+
+    if (pool.length === 0) {
+      pool = [...RECIPES];
+    }
+
+    const picked: Recipe[] = [];
+    // Ensure active seasonal event includes at least one seasonal showcase recipe if standard/all
+    if (
+      room.activeSeasonEventId &&
+      (filter === 'all' || filter === 'random')
+    ) {
+      const seasonal = pool.filter((r) => r.seasonalEventId === room.activeSeasonEventId);
+      if (seasonal.length > 0) {
+        picked.push(shuffleArray(seasonal)[0]);
+      }
+    }
+
+    const remaining = shuffleArray(pool.filter((r) => !picked.some((p) => p.id === r.id)));
+    while (picked.length < roundsCount) {
+      if (remaining.length > 0) {
+        picked.push(remaining.shift()!);
+      } else {
+        picked.push(pool[picked.length % pool.length]);
+      }
+    }
+    return shuffleArray(picked);
+  }
+
+  private selectMatchDisasters(room: InternalRoom): KitchenDisaster[] {
+    const overrides = this.communityStore?.getContentOverrides();
+    const disabled = new Set(overrides?.disabledDisasterIds ?? []);
+    const active = KITCHEN_DISASTERS.filter((d) => !disabled.has(d.id));
+    const pool = active.length > 0 ? active : KITCHEN_DISASTERS;
+    const out: KitchenDisaster[] = [];
+    while (out.length < room.gameConfig.rounds) {
+      out.push(...shuffleArray(pool));
+    }
+    return out.slice(0, room.gameConfig.rounds);
+  }
+
   private initializeNewMatch(room: InternalRoom, now: number): void {
     this.clearTimers(room);
     room.lobbyCountdownEndsAt = null;
     room.matchInstanceId = crypto.randomUUID();
     room.matchRewardsGranted = false;
     room.matchRewardByPlayer = {};
-    room.roundRecipes = shuffleArray(RECIPES).slice(0, TOTAL_ROUNDS);
-    room.roundDisasters = shuffleArray(KITCHEN_DISASTERS).slice(0, TOTAL_ROUNDS);
+    room.activeSeasonEventId = this.resolveSeasonId(now);
+    room.teamScore = 0;
+    room.roundRecipes = this.selectMatchRecipes(room);
+    room.roundDisasters = this.selectMatchDisasters(room);
     room.roundNumber = 0;
     room.lastItemTargetedPlayerId = null;
+    room.matchHighlights = [];
     room.roundHistory = [];
     room.latestRoundSummary = null;
     room.awards = [];
     room.finalRankings = [];
+
+    if (room.gameConfig.presetShareCode) {
+      this.communityStore?.recordPresetPlay(room.gameConfig.presetShareCode);
+    }
 
     room.players.forEach((p) => {
       p.score = 0;
@@ -1038,8 +1454,10 @@ export class RoomManager {
   public beginCookingPhase(roomOrCode: InternalRoom | string, now: number = Date.now()): void {
     const room = typeof roomOrCode === 'string' ? this.requireRoom(roomOrCode) : roomOrCode;
     this.clearTimers(room);
+    const roundMs = room.gameConfig.cookingSeconds * 1000;
     room.phase = 'COOKING';
-    room.phaseEndsAt = now + COOKING_ROUND_SECONDS * 1000;
+    room.roundStartedAt = now;
+    room.phaseEndsAt = now + roundMs;
     room.activeDisaster = null;
     room.disasterTriggeredAt = null;
     room.disasterEndsAt = null;
@@ -1058,21 +1476,38 @@ export class RoomManager {
       this.resetPlayerDisasterState(p);
     });
 
-    // Trigger synchronized short disaster between 7s and 13s into the 30s cooking round
-    // leaving 10s–16.5s afterward to finish recipes comfortably
-    const disasterDelayMs = 7000 + crypto.randomInt(0, 6000);
-    room.disasterTriggerTargetAt = now + disasterDelayMs;
+    // Respect chaosLevel & relaxed mode cleanly
+    let disasterDelayMs: number | null = null;
+    const chaosEnabled = room.gameConfig.chaosLevel !== 'off';
+    const shouldRunThisRound =
+      chaosEnabled &&
+      (room.gameConfig.mode !== 'relaxed' || room.roundNumber % 2 === 1);
+
+    if (shouldRunThisRound) {
+      if (roundMs <= 16_000) {
+        disasterDelayMs = 4000 + crypto.randomInt(0, 2500);
+      } else if (room.gameConfig.chaosLevel === 'maximum' || room.gameConfig.mode === 'chaos') {
+        disasterDelayMs = 4500 + crypto.randomInt(0, 3000);
+      } else {
+        disasterDelayMs = 7000 + crypto.randomInt(0, 6000);
+      }
+      room.disasterTriggerTargetAt = now + disasterDelayMs;
+    } else {
+      room.disasterTriggerTargetAt = null;
+    }
 
     this.callbacks.onRoomUpdated?.(room.roomCode, this.toPublicState(room, now));
 
     if (this.useTimers) {
-      room.disasterTimer = setTimeout(() => {
-        this.triggerRoundDisaster(room, Date.now());
-      }, disasterDelayMs);
+      if (disasterDelayMs !== null) {
+        room.disasterTimer = setTimeout(() => {
+          this.triggerRoundDisaster(room, Date.now());
+        }, disasterDelayMs);
+      }
 
       room.phaseTimer = setTimeout(() => {
         this.finishCookingPhase(room, Date.now());
-      }, COOKING_ROUND_SECONDS * 1000);
+      }, roundMs);
     }
   }
 
@@ -1814,9 +2249,10 @@ export class RoomManager {
       throw makeError('INVALID_INGREDIENT', 'Invalid ingredient detected on serving plate.');
     }
 
+    const roundSecondsTotal = room.gameConfig.cookingSeconds;
     const secondsLeft = Math.max(
       0,
-      Math.min(COOKING_ROUND_SECONDS, Math.ceil((room.phaseEndsAt - now) / 1000))
+      Math.min(roundSecondsTotal, Math.ceil((room.phaseEndsAt - now) / 1000))
     );
     player.submitted = true;
     player.submitSecondsLeft = secondsLeft;
@@ -1824,6 +2260,23 @@ export class RoomManager {
     player.chefMood = 'happy';
     player.lastReaction = 'That looks delicious!';
     room.lastActivityAt = now;
+
+    // Capture last-second clutch submit highlight
+    if (secondsLeft <= 3) {
+      this.pushHighlight(room, {
+        type: 'last_second',
+        roundNumber: room.roundNumber,
+        title: 'Buzzer-Beater Serve!',
+        description: `${player.name} rang the service bell with ${secondsLeft}s on the clock!`,
+        playerId: player.id,
+        playerName: player.name,
+        chefId: player.chefId,
+        badgeText: `${secondsLeft}s LEFT!`,
+        accentHex: '#EA580C',
+        bgHex: '#FFE5D4',
+        createdAt: now,
+      });
+    }
 
     const allSubmitted = room.players.every((p) => p.submitted);
     const state = this.toPublicState(room, now, playerId);
@@ -1880,8 +2333,8 @@ export class RoomManager {
       // Required ingredients: +40 each
       points += matchedRequired * 40;
 
-      // Exact completion bonus: +100
-      if (exactMatch) {
+      // Exact completion bonus: +100 (or disabled via custom rule)
+      if (exactMatch && room.gameConfig.perfectBonusEnabled) {
         points += 100;
       }
 
@@ -1890,21 +2343,25 @@ export class RoomManager {
         points += 45;
       }
 
-      // Wrong ingredients: -20 each, plus extra -15 if decoy trap
-      points -= wrongIngredients.length * 20;
-      if (decoyHit) {
-        points -= 15;
+      // Wrong ingredients & decoy traps (respecting custom rule toggle + difficulty tier)
+      if (room.gameConfig.mistakePenaltyEnabled) {
+        const wrongPen = room.gameConfig.difficulty === 'extreme' ? 30 : room.gameConfig.difficulty === 'hard' ? 25 : 20;
+        points -= wrongIngredients.length * wrongPen;
+        if (decoyHit) {
+          points -= 15;
+        }
       }
 
-      // Speed bonus if submitted and got at least half of required ingredients
+      // Speed bonus if enabled & submitted with >= half of required ingredients
       const speedBonus =
+        room.gameConfig.speedBonusEnabled &&
         player.submitted &&
         matchedRequired >= Math.ceil(recipe.requiredIngredients.length / 2)
           ? player.submitSecondsLeft * 2
           : 0;
       points += speedBonus;
 
-      // Cooking station mastery bonus (server-validated chop/mix/fry/plate actions, capped cleanly)
+      // Cooking station mastery bonus
       const cookingBonus = player.completedActions.reduce((sum, item) => sum + item.points, 0);
       points += cookingBonus;
 
@@ -1930,15 +2387,18 @@ export class RoomManager {
         points += disasterDelta;
       }
 
-      // Unsubmitted penalty / partial credit: if player never clicked Serve, halve ingredient score
+      // Unsubmitted penalty
       if (!player.submitted && uniqueBowl.length > 0) {
         points = Math.floor(points * 0.5);
       }
 
       const roundPoints = Math.max(0, points);
       player.score += roundPoints;
+      if (room.gameConfig.teamScoring) {
+        room.teamScore += roundPoints;
+      }
 
-      // Update player telemetry for funny awards
+      // Update player telemetry
       player.stats.totalMatchedRequired += matchedRequired;
       player.stats.totalPossibleRequired += recipe.requiredIngredients.length;
       player.stats.totalWrongIngredients += wrongIngredients.length;
@@ -1990,6 +2450,83 @@ export class RoomManager {
       };
     });
 
+    // Capture automated round Match Highlights
+    const michelinChef = roundScores.find((s) => s.exactMatch && s.bonusMatched && s.submitted);
+    if (michelinChef) {
+      this.pushHighlight(room, {
+        type: 'perfect_recipe',
+        roundNumber: room.roundNumber,
+        title: `Michelin Miracle: ${recipe.name}`,
+        description: `${michelinChef.playerName} nailed every ingredient + the secret garnish for ${michelinChef.roundPoints} pts!`,
+        playerId: michelinChef.playerId,
+        playerName: michelinChef.playerName,
+        chefId: michelinChef.chefId,
+        badgeText: 'PERFECT DISH!',
+        accentHex: '#159A73',
+        bgHex: '#CFF5E7',
+        createdAt: now,
+      });
+    }
+
+    const fastestSubmitted = [...roundScores]
+      .filter((s) => s.submitted && s.exactMatch)
+      .sort((a, b) => b.submitSecondsLeft - a.submitSecondsLeft)[0];
+    if (fastestSubmitted && fastestSubmitted.submitSecondsLeft >= Math.max(8, room.gameConfig.cookingSeconds - 15)) {
+      const cookSecs = Math.max(1, room.gameConfig.cookingSeconds - fastestSubmitted.submitSecondsLeft);
+      this.pushHighlight(room, {
+        type: 'fastest_recipe',
+        roundNumber: room.roundNumber,
+        title: 'Lightning Service!',
+        description: `${fastestSubmitted.playerName} plated ${recipe.name} in ${cookSecs}s!`,
+        playerId: fastestSubmitted.playerId,
+        playerName: fastestSubmitted.playerName,
+        chefId: fastestSubmitted.chefId,
+        badgeText: `${cookSecs}s COOK`,
+        accentHex: '#0284C7',
+        bgHex: '#E0F2FE',
+        createdAt: now,
+      });
+    }
+
+    const funniestOops = roundScores.find((s) => s.decoyHit || s.wrongCount >= 2);
+    if (funniestOops) {
+      this.pushHighlight(room, {
+        type: 'cooking_mistake',
+        roundNumber: room.roundNumber,
+        title: 'Suspicious Ingredient Alert!',
+        description: funniestOops.decoyHit
+          ? `${funniestOops.playerName} snuck the decoy trap into ${recipe.name}!`
+          : `${funniestOops.playerName} tossed ${funniestOops.wrongCount} mystery extras onto the plate!`,
+        playerId: funniestOops.playerId,
+        playerName: funniestOops.playerName,
+        chefId: funniestOops.chefId,
+        badgeText: 'KITCHEN OOPS',
+        accentHex: '#D97706',
+        bgHex: '#FFF3B0',
+        createdAt: now,
+      });
+    }
+
+    if (disaster && disaster.majorShake) {
+      const survivors = roundScores.filter((s) => s.disasterCleared).map((s) => s.playerName);
+      this.pushHighlight(room, {
+        type: 'major_disaster',
+        roundNumber: room.roundNumber,
+        title: disaster.title,
+        description:
+          survivors.length > 0
+            ? `${survivors.join(' & ')} braved the ${disaster.title}!`
+            : `The ${disaster.title} rattled every station!`,
+        playerId: null,
+        playerName: null,
+        chefId: null,
+        badgeText: 'KITCHEN CHAOS',
+        accentHex: '#E11D48',
+        bgHex: '#FFE4E6',
+        createdAt: now,
+      });
+    }
+
     const summary: RoundSummary = {
       roundNumber: room.roundNumber,
       recipeId: recipe.id,
@@ -2021,13 +2558,13 @@ export class RoomManager {
     now: number = Date.now()
   ): void {
     const room = typeof roomOrCode === 'string' ? this.requireRoom(roomOrCode) : roomOrCode;
-    // Idempotency guard: repeated transitions after MATCH_RESULTS or outside ROUND_RESULTS are ignored
+    // Idempotency guard
     if (room.phase !== 'ROUND_RESULTS') {
       return;
     }
     this.clearTimers(room);
 
-    if (room.roundNumber >= TOTAL_ROUNDS) {
+    if (room.roundNumber >= room.gameConfig.rounds) {
       room.phase = 'MATCH_RESULTS';
       room.phaseEndsAt = 0;
       room.currentRecipe = null;
@@ -2040,6 +2577,47 @@ export class RoomManager {
       room.awards = this.computeFunnyAwards(room.players, room.roundHistory, room.finalRankings);
       room.lastActivityAt = now;
 
+      // Capture comeback & winner highlights
+      const comebackAward = room.awards.find((a) => a.id === 'comeback_chef');
+      if (comebackAward) {
+        this.pushHighlight(room, {
+          type: 'score_comeback',
+          roundNumber: room.roundNumber,
+          title: 'Comeback Surge!',
+          description: `${comebackAward.winnerName} pulled off a ${comebackAward.metricLabel}!`,
+          playerId: comebackAward.winnerPlayerId,
+          playerName: comebackAward.winnerName,
+          chefId: comebackAward.winnerChefId,
+          badgeText: comebackAward.metricLabel,
+          accentHex: '#7C4DFF',
+          bgHex: '#EAE0FF',
+          createdAt: now,
+        });
+      }
+
+      const champion = room.finalRankings[0];
+      if (champion) {
+        this.pushHighlight(room, {
+          type: 'winner_reveal',
+          roundNumber: room.roundNumber,
+          title: room.gameConfig.teamScoring ? 'Team Kitchen Victory!' : `${champion.playerName} Crowned Head Chef!`,
+          description: room.gameConfig.teamScoring
+            ? `The 3 chefs combined for ${room.teamScore} team pts!`
+            : `Won the 5-round kitchen showdown with ${champion.score} total pts!`,
+          playerId: champion.playerId,
+          playerName: champion.playerName,
+          chefId: champion.chefId,
+          badgeText: `${champion.score} PTS`,
+          accentHex: '#D97706',
+          bgHex: '#FFF3B0',
+          createdAt: now,
+        });
+      }
+
+      const recipeIdsPlayed = room.roundRecipes.map((r) => r.id);
+      const seasonalDishesCount = room.roundRecipes.filter((r) => Boolean(r.seasonalEventId)).length;
+      const allProfileIds = room.players.map((p) => p.profileId).filter((id): id is string => Boolean(id));
+
       if (!room.matchRewardsGranted) {
         room.matchRewardsGranted = true;
         const awardedList: Array<{
@@ -2047,23 +2625,56 @@ export class RoomManager {
           profileId: string;
           reward: MatchRewardSummary;
           profile: PlayerProfilePublic;
+          notifications: ChallengeNotification[];
         }> = [];
+
+        const totalExactInMatch = room.finalRankings.reduce((s, r) => s + r.completedRecipes, 0);
+        const totalDisastersInMatch = room.players.reduce((s, p) => s + p.stats.disastersCleared, 0);
 
         for (const player of room.players) {
           const standing = room.finalRankings.find((r) => r.playerId === player.id);
-          const rank = standing?.rank ?? 3;
+          const rank = room.gameConfig.teamScoring ? 1 : (standing?.rank ?? 3);
           const completedRecipes = standing?.completedRecipes ?? 0;
           const disastersSurvived = player.stats.disastersCleared;
           const awardsEarnedCount = room.awards.filter((a) => a.winnerPlayerId === player.id).length;
 
+          const noMissMatch =
+            player.stats.totalWrongIngredients === 0 &&
+            player.stats.decoysHit === 0 &&
+            completedRecipes > 0;
+          const roundSecs = room.gameConfig.cookingSeconds;
+          const totalCookSeconds =
+            player.stats.submissionsCount > 0
+              ? Math.max(1, player.stats.submissionsCount * roundSecs - player.stats.totalSubmitSecondsLeft)
+              : 0;
+          const fastestDishSeconds =
+            player.stats.submissionsCount > 0 && standing?.avgCookTimeSeconds != null
+              ? Math.max(1, standing.avgCookTimeSeconds)
+              : null;
+
           if (player.profileId && this.profileStore) {
             const granted = this.profileStore.grantMatchRewards(player.profileId, {
               matchInstanceId: room.matchInstanceId,
+              roomCode: room.roomCode,
               playerId: player.id,
+              chefId: player.chefId,
+              mode: room.gameConfig.mode,
+              isRanked: room.gameConfig.isRanked,
               rank,
+              score: player.score,
               completedRecipes,
               disastersSurvived,
               awardsEarnedCount,
+              bonusIngredients: player.stats.bonusesMatched,
+              fastSubmits: player.stats.fastSubmits,
+              noMissMatch,
+              comebackWin: comebackAward?.winnerPlayerId === player.id,
+              totalCookSeconds,
+              fastestDishSeconds,
+              dishesServed: player.stats.submissionsCount,
+              recipeIds: recipeIdsPlayed,
+              seasonalDishesCount: completedRecipes > 0 ? Math.min(completedRecipes, seasonalDishesCount) : 0,
+              teammateProfileIds: allProfileIds.filter((pid) => pid !== player.profileId),
               now,
             });
             if (granted) {
@@ -2073,10 +2684,10 @@ export class RoomManager {
                 profileId: player.profileId,
                 reward: granted.reward,
                 profile: granted.profile,
+                notifications: granted.notifications,
               });
             }
           } else {
-            // Provide deterministic summary even when running without a persistent profileStore
             const participation = 40;
             const placement = rank === 1 ? 35 : rank === 2 ? 20 : 10;
             const recipesBonus = completedRecipes * 5;
@@ -2097,6 +2708,15 @@ export class RoomManager {
               totalCoins: participation + placement + recipesBonus + survivalBonus,
             };
           }
+        }
+
+        if (room.gameConfig.isRanked) {
+          this.communityStore?.recordCommunityMatchTelemetry(
+            allProfileIds,
+            totalExactInMatch,
+            totalDisastersInMatch,
+            now
+          );
         }
 
         if (awardedList.length > 0) {
@@ -2588,16 +3208,29 @@ export class RoomManager {
     now: number,
     viewerPlayerId?: string | null
   ): PublicRoomState {
+    room.stateVersion += 1;
     const secondsRemaining =
       room.phaseEndsAt > now
         ? Math.max(0, Math.ceil((room.phaseEndsAt - now) / 1000))
         : 0;
 
+    const spectatorsPublic: SpectatorPublic[] = room.spectators
+      .filter((s) => s.connected)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        connected: s.connected,
+        joinedAt: s.joinedAt,
+      }));
+
+    const activeReactions = room.spectatorReactions.filter((r) => now <= r.expiresAt);
+
     return {
+      stateVersion: room.stateVersion,
       roomCode: room.roomCode,
       phase: room.phase,
       roundNumber: room.roundNumber,
-      totalRounds: TOTAL_ROUNDS,
+      totalRounds: room.gameConfig.rounds,
       phaseEndsAt: room.phaseEndsAt,
       secondsRemaining,
       lobbyCountdownActive:
@@ -2607,6 +3240,9 @@ export class RoomManager {
       lobbyCountdownEndsAt: room.lobbyCountdownEndsAt,
       lobbyChat: [...room.lobbyChat],
       serverNow: now,
+      gameConfig: { ...room.gameConfig, selectedRecipeIds: [...room.gameConfig.selectedRecipeIds] },
+      activeSeasonEventId: room.activeSeasonEventId,
+      teamScore: room.teamScore,
       currentRecipe: room.currentRecipe,
       activeDisaster: room.activeDisaster,
       disasterTriggeredAt: room.disasterTriggeredAt,
@@ -2614,6 +3250,11 @@ export class RoomManager {
       disasterEnded: room.disasterEnded,
       disasterChallenge: room.disasterChallenge,
       players: room.players.map((p) => this.toPublicPlayer(p, room, now, viewerPlayerId)),
+      allowSpectators: room.allowSpectators,
+      spectators: spectatorsPublic,
+      spectatorCount: spectatorsPublic.length,
+      spectatorReactions: activeReactions,
+      matchHighlights: [...room.matchHighlights],
       roundHistory: room.roundHistory,
       latestRoundSummary: room.latestRoundSummary,
       awards: room.awards,

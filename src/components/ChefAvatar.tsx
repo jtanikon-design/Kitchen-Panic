@@ -64,6 +64,12 @@ const EMOTE_ANIMATION: Record<ChefEmoteId, string> = {
   shocked: 'animate-wiggle-panic',
   facepalm: 'animate-chef-oops',
   heart: 'animate-chef-clap',
+  kitchen_buddy: 'animate-chef-happy',
+  boo_ghost: 'animate-wiggle-panic',
+  snow_sparkles: 'animate-chef-clap',
+  love_letter: 'animate-chef-clap',
+  beach_vibes: 'animate-winner-dance',
+  party_popper: 'animate-winner-dance',
 };
 
 const LOBBY_ANIMATION: Record<ChefLobbyAnimState, string> = {
