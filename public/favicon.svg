@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Strawberry-pink arcade badge with espresso border -->
+  <rect x="3" y="4" width="58" height="57" rx="16" fill="#3B2322" />
+  <rect x="3" y="2" width="58" height="56" rx="16" fill="#FF4D7D" stroke="#3B2322" stroke-width="3.5" />
+  <!-- Subtle butter-yellow inner rim highlight -->
+  <rect x="7" y="6" width="50" height="48" rx="12" fill="none" stroke="#FFE169" stroke-width="2" stroke-opacity="0.65" />
+
+  <!-- Cute puffy chef hat -->
+  <path
+    d="M19 36 C12 36 10 27 16 23 C15 16 22 12 28 15 C30 10 38 10 40 15 C46 12 52 17 50 24 C55 28 52 36 45 36 L45 45 C45 47.2 43.2 49 41 49 L23 49 C20.8 49 19 47.2 19 45 Z"
+    fill="#FFF8EE"
+    stroke="#3B2322"
+    stroke-width="3.2"
+    stroke-linejoin="round"
+  />
+  <!-- Chef hat pleated lines -->
+  <line x1="27" y1="36" x2="27" y2="41" stroke="#3B2322" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="37" y1="36" x2="37" y2="41" stroke="#3B2322" stroke-width="2.4" stroke-linecap="round" />
+  <!-- Hat band in butter yellow -->
+  <rect x="19" y="40.5" width="26" height="7" rx="2.5" fill="#FFE169" stroke="#3B2322" stroke-width="2.6" />
+
+  <!-- Playful panic spark / star on top-right -->
+  <path
+    d="M49 9 L51 13.5 L55.5 15.5 L51 17.5 L49 22 L47 17.5 L42.5 15.5 L47 13.5 Z"
+    fill="#FFE169"
+    stroke="#3B2322"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+</svg>
